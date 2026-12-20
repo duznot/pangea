@@ -568,12 +568,6 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
           {N.storageError}
         </p>
       )}
-      {!N.cloudEnabled && (
-        <p className="alert-box" role="status">
-          Modo local: las noticias solo se guardan en este navegador. Configura Supabase para
-          compartirlas con los visitantes.
-        </p>
-      )}
       {N.cloudEnabled && N.loadingNews && (
         <p className="panel-hint" role="status">
           Cargando publicaciones compartidas…

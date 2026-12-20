@@ -201,8 +201,13 @@ export default function useNews() {
 
       setNews(data.map((row) => normalizeItem(row)))
       setStorageError('')
+      console.info('[PANGEA] Lectura de Supabase correcta.', { publications: data.length })
       return { ok: true }
     } catch (error) {
+      console.error('[PANGEA] Falló la lectura de Supabase.', {
+        code: error?.code,
+        message: error?.message,
+      })
       const message =
         error.code === 'PGRST205' ||
         error.message.includes("Could not find the table 'public.news'")
@@ -216,21 +221,40 @@ export default function useNews() {
   }, [])
 
   useEffect(() => {
-    if (!supabase) return undefined
+    if (!supabase) {
+      console.warn('[PANGEA] Supabase no está configurado; las publicaciones se guardan solo en este navegador.')
+      return undefined
+    }
 
-    const { data: authData } = supabase.auth.onAuthStateChange((_event, session) => {
+    console.info('[PANGEA] Supabase configurado; conectando con las publicaciones compartidas.')
+
+    const { data: authData } = supabase.auth.onAuthStateChange((event, session) => {
       setCloudSession(session)
       setSessionExp(session?.expires_at ? session.expires_at * 1000 : 0)
+      console.info('[PANGEA] Estado de sesión Supabase actualizado.', {
+        event,
+        authenticated: Boolean(session?.user),
+      })
     })
 
     supabase.auth.getSession().then(({ data, error }) => {
       if (error) {
+        console.error('[PANGEA] No se pudo comprobar la sesión Supabase.', {
+          code: error.code,
+          message: error.message,
+        })
         setStorageError(`No se pudo verificar la sesión docente: ${error.message}`)
         return
       }
       setCloudSession(data.session)
       setSessionExp(data.session?.expires_at ? data.session.expires_at * 1000 : 0)
+      console.info('[PANGEA] Comprobación de sesión Supabase completada.', {
+        authenticated: Boolean(data.session?.user),
+      })
     }).catch((error) => {
+      console.error('[PANGEA] No se pudo comprobar la sesión Supabase.', {
+        message: error?.message,
+      })
       setStorageError(`No se pudo verificar la sesión docente: ${error.message}`)
     })
 
@@ -239,9 +263,11 @@ export default function useNews() {
     const channel = supabase
       .channel('shared-news')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'news' }, () => {
+        console.info('[PANGEA] Cambio remoto detectado; actualizando publicaciones.')
         refreshSharedNews()
       })
       .subscribe((status) => {
+        console.info('[PANGEA] Estado de actualizaciones en tiempo real:', status)
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
           setStorageError('No se pudo activar la actualización en tiempo real de las noticias.')
         }
@@ -309,11 +335,20 @@ export default function useNews() {
           email: email.trim(),
           password,
         })
-        if (error) return { ok: false, error: error.message }
+        if (error) {
+          console.error('[PANGEA] Falló el inicio de sesión Supabase.', {
+            code: error.code,
+            message: error.message,
+          })
+          return { ok: false, error: error.message }
+        }
         setCloudSession(data.session)
         setSessionExp(data.session?.expires_at ? data.session.expires_at * 1000 : 0)
         return { ok: true }
       } catch (error) {
+        console.error('[PANGEA] Falló el inicio de sesión Supabase.', {
+          message: error?.message,
+        })
         return { ok: false, error: error.message || 'No se pudo iniciar sesión.' }
       }
     }
@@ -394,7 +429,12 @@ export default function useNews() {
         if (error) throw error
         setNews((prev) => [normalizeItem(data), ...prev.filter((entry) => entry.id !== item.id)])
         setStorageError('')
+        console.info('[PANGEA] Publicación guardada en Supabase.', { id: item.id })
       } catch (error) {
+        console.error('[PANGEA] No se pudo guardar la publicación en Supabase.', {
+          code: error?.code,
+          message: error?.message,
+        })
         const message = `No se pudo publicar la noticia: ${error.message}`
         setStorageError(message)
         return { ok: false, error: message }
@@ -403,6 +443,9 @@ export default function useNews() {
     }
 
     commitNews((prev) => [item, ...prev])
+    console.warn('[PANGEA] Publicación guardada solo en localStorage; no se compartirá.', {
+      id: item.id,
+    })
     return { ok: true }
   }, [commitNews, news])
 
