@@ -402,11 +402,6 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
               {authError}
             </p>
           )}
-          <small className="panel-hint">
-            Protección contra fuerza bruta activa (bloqueo progresivo tras 5 intentos fallidos).
-            Para máxima seguridad en producción con múltiples usuarios, se recomienda conectar un
-            servidor/backend (ej. Supabase o Firebase).
-          </small>
         </form>
       )}
 
