@@ -16,7 +16,7 @@ Las noticias se leen desde `public.news` y se actualizan en tiempo real. Crear, 
 ### Configuración inicial
 
 1. En Supabase → **SQL Editor**, ejecuta primero [`20261220160000_create_shared_news.sql`](./supabase/migrations/20261220160000_create_shared_news.sql) y después [`20261220170000_approved_teacher_access.sql`](./supabase/migrations/20261220170000_approved_teacher_access.sql). La segunda migración crea perfiles/roles, solicita acceso, protege las escrituras mediante RLS y reserva el perfil `superadmin` para la cuenta inicial.
-2. En **Authentication → Providers**, habilita Email. En **Authentication → Settings/Signups**, desactiva los registros públicos. Configura **URL Configuration → Site URL** y las URLs de redirección para el dominio donde se publicará la web.
+2. En **Authentication → Providers**, habilita Email. En **Authentication → Settings/Signups**, desactiva los registros públicos. Configura **URL Configuration → Site URL** y las URLs de redirección para el dominio donde se publicará la web. Para que lleguen invitaciones y restablecimientos, configura un proveedor SMTP propio en **Authentication → SMTP Settings** y verifica el remitente. Supabase envía enlaces seguros; nunca envía ni conoce la contraseña nueva.
 3. En **Authentication → Users**, usa **Invite user** para las dos cuentas iniciales. La migración asigna `duznot` como superusuario y Francisco Gamboa Ortega como docente usando los correos iniciales configurados en el SQL. Establece contraseñas nuevas desde las invitaciones; no reutilices las que se compartieron en el chat.
 4. Instala y autentica Supabase CLI, enlaza el proyecto y despliega las funciones:
 
@@ -33,8 +33,14 @@ Las noticias se leen desde `public.news` y se actualizan en tiempo real. Crear, 
    - `VITE_SUPABASE_ANON_KEY`
 
    El proyecto también acepta `NEXT_PUBLIC_SUPABASE_URL` junto con `SUPABASE_ANON_KEY` o `SUPABASE_PUBLISHABLE_KEY`, para instalaciones que ya usan esos nombres. Solo usa claves públicas (`anon` o `publishable`); nunca pongas una clave `secret` o `service_role` en Vercel para el frontend. Vuelve a desplegar el sitio después de cambiar las variables. Para desarrollo local, copia `.env.example` a `.env.local` y configura los mismos valores públicos.
-7. El profesor usa **Acceso docente → Solicitar acceso docente**, escribe nombre y correo y completa ALTCHA. La solicitud queda pendiente sin contraseña. El superusuario la aprueba o rechaza; al aprobar, Supabase envía una invitación para que el profesor cree su propia contraseña.
+7. El profesor usa **Acceso docente → Solicitar acceso docente**, escribe nombre y correo y completa ALTCHA. La solicitud queda pendiente sin contraseña. El superusuario la aprueba o rechaza; al aprobar, Supabase envía una invitación. El enlace abre el sitio para que el profesor establezca su contraseña. El formulario de acceso también permite pedir un enlace de restablecimiento si la olvidó.
 
 La tabla de solicitudes no es legible ni modificable desde el navegador. Los usuarios no aprobados tienen rol `pending` y las políticas RLS bloquean sus escrituras incluso si pueden iniciar sesión. Mantén desactivados los registros públicos.
+
+### Diagnóstico de acceso
+
+- Si `teacher-access-request?mode=challenge` responde **404**, despliega `teacher-access-request` al mismo proyecto de Supabase que usa la web. El código local no activa la función remota por sí solo.
+- Si el inicio de sesión responde **400**, confirma que la cuenta ya fue invitada/creada en **Authentication → Users** y usa la contraseña establecida desde la invitación o el restablecimiento. La aplicación no tiene contraseñas predeterminadas.
+- Si la función responde **503** indicando que falta configurar el CAPTCHA, configura `ALTCHA_HMAC_SECRET` en los secretos de Edge Functions.
 
 Las imágenes se validan, re-codifican y comprimen en el navegador antes de guardarse en Storage. Las URLs externas siguen aceptando solo `https://`. Las publicaciones locales antiguas se pueden importar desde el botón **Importar noticias de este equipo**, después de iniciar sesión con una cuenta aprobada.

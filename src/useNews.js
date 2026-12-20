@@ -124,6 +124,7 @@ export default function useNews() {
   const [loadingNews, setLoadingNews] = useState(supabaseConfigured)
   const [profile, setProfile] = useState(null)
   const [accountError, setAccountError] = useState('')
+  const [passwordRecovery, setPasswordRecovery] = useState(false)
   const [accessRequests, setAccessRequests] = useState([])
   const [accessUsers, setAccessUsers] = useState([])
   const [accessRequestsLoading, setAccessRequestsLoading] = useState(false)
@@ -211,6 +212,7 @@ export default function useNews() {
 
     const { data: authData } = supabase.auth.onAuthStateChange((event, session) => {
       setSessionExp(session?.expires_at ? session.expires_at * 1000 : 0)
+      if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true)
       if (!session) {
         setProfile(null)
         setAccountError('')
@@ -321,6 +323,40 @@ export default function useNews() {
       error: 'Supabase no está configurado; no se puede iniciar sesión ni publicar.',
     }
   }, [loadProfile])
+
+  const requestPasswordReset = useCallback(async (email) => {
+    if (!supabase) return { ok: false, error: 'Supabase no está configurado.' }
+    if (typeof email !== 'string' || !email.trim()) {
+      return { ok: false, error: 'Escribe el correo de tu cuenta.' }
+    }
+
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: `${window.location.origin}${window.location.pathname}`,
+      })
+      if (error) throw error
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: error.message || 'No se pudo solicitar el restablecimiento.' }
+    }
+  }, [])
+
+  const updatePassword = useCallback(async (password) => {
+    if (!supabase) return { ok: false, error: 'Supabase no está configurado.' }
+    if (typeof password !== 'string' || password.length < 12) {
+      return { ok: false, error: 'La contraseña debe tener al menos 12 caracteres.' }
+    }
+
+    try {
+      const { error } = await supabase.auth.updateUser({ password })
+      if (error) throw error
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: error.message || 'No se pudo guardar la contraseña.' }
+    }
+  }, [])
+
+  const clearPasswordRecovery = useCallback(() => setPasswordRecovery(false), [])
 
   const requestTeacherAccess = useCallback(async ({ fullName, email, altcha }) => {
     if (!supabase) return { ok: false, error: 'Supabase no está configurado.' }
@@ -570,6 +606,10 @@ export default function useNews() {
     cloudEnabled: supabaseConfigured,
     loadingNews,
     sessionExp,
+    passwordRecovery,
+    requestPasswordReset,
+    updatePassword,
+    clearPasswordRecovery,
     storageError,
     accountError,
     accessRequests,

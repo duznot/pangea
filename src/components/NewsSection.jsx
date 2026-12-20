@@ -211,6 +211,17 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
   const [email, setEmail] = useState('')
   const [pw, setPw] = useState('')
   const [showPw, setShowPw] = useState(false)
+  const [passwordSetup, setPasswordSetup] = useState(() => {
+    const hashType = new URLSearchParams(window.location.hash.slice(1)).get('type')
+    const queryType = new URLSearchParams(window.location.search).get('type')
+    return ['invite', 'recovery'].includes(hashType || queryType)
+  })
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [passwordSaving, setPasswordSaving] = useState(false)
+  const [resetSubmitting, setResetSubmitting] = useState(false)
+  const [resetNotice, setResetNotice] = useState('')
+  const [passwordNotice, setPasswordNotice] = useState('')
   const [authError, setAuthError] = useState('')
   const [checking, setChecking] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -240,6 +251,11 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
   const fileInputRef = useRef(null)
   const formRef = useRef(null)
   const altchaChallengeUrl = `${supabaseUrl.replace(/\/$/, '')}/functions/v1/teacher-access-request?mode=challenge`
+  const showPasswordSetup = passwordSetup || N.passwordRecovery
+
+  useEffect(() => {
+    if (showPasswordSetup) setShowLogin(true)
+  }, [showPasswordSetup, setShowLogin])
 
   // Tick del temporizador cuando el acceso está bloqueado o hay sesión docente activa.
   useEffect(() => {
@@ -285,6 +301,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
     if (checking) return
     setChecking(true)
     setAuthError('')
+    setResetNotice('')
     const res = await N.login(email, pw)
     setChecking(false)
     if (res.ok) {
@@ -295,6 +312,47 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
     } else if (res.error) {
       setAuthError(res.error)
     }
+  }
+
+  const handlePasswordReset = async () => {
+    setResetSubmitting(true)
+    setAuthError('')
+    setResetNotice('')
+    const result = await N.requestPasswordReset(email)
+    setResetSubmitting(false)
+    if (!result.ok) {
+      setAuthError(result.error)
+      return
+    }
+    setResetNotice(
+      'Si el correo corresponde a una cuenta, recibirás un enlace para establecer una contraseña nueva.'
+    )
+  }
+
+  const handlePasswordSetup = async (e) => {
+    e.preventDefault()
+    setAuthError('')
+    setPasswordNotice('')
+    if (newPassword !== confirmPassword) {
+      setAuthError('Las contraseñas no coinciden.')
+      return
+    }
+
+    setPasswordSaving(true)
+    const result = await N.updatePassword(newPassword)
+    setPasswordSaving(false)
+    if (!result.ok) {
+      setAuthError(result.error)
+      return
+    }
+
+    setPasswordNotice('Contraseña establecida correctamente.')
+    setPasswordSetup(false)
+    N.clearPasswordRecovery()
+    setNewPassword('')
+    setConfirmPassword('')
+    setShowLogin(false)
+    window.history.replaceState({}, document.title, window.location.pathname)
   }
 
   const handleAccessRequest = async (e) => {
@@ -517,19 +575,69 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
           {N.accountError}
         </p>
       )}
+      {passwordNotice && (
+        <p className="notice-box" role="status">
+          {passwordNotice}
+        </p>
+      )}
       {N.cloudEnabled && N.loadingNews && (
         <p className="panel-hint" role="status">
           Cargando publicaciones compartidas…
         </p>
       )}
 
-      {!N.admin && showLogin && !N.cloudEnabled && (
+      {(showLogin || showPasswordSetup) && !N.cloudEnabled && (
         <p className="alert-box" role="alert">
           Faltan las variables públicas de Supabase en la configuración de Vercel o en .env.local.
           Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY y vuelve a desplegar.
         </p>
       )}
-      {!N.admin && showLogin && N.cloudEnabled && (
+      {showPasswordSetup && N.cloudEnabled && (
+        <form className="auth-panel" onSubmit={handlePasswordSetup}>
+          <div className="panel-head">
+            <div>
+              <h3>Establecer contraseña</h3>
+              <p>Elige una contraseña nueva para tu cuenta docente.</p>
+            </div>
+            <span className="sec-badge">Supabase Auth</span>
+          </div>
+
+          <label className="field">
+            <span>Nueva contraseña</span>
+            <input
+              type="password"
+              autoComplete="new-password"
+              minLength={12}
+              required
+              disabled={passwordSaving}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>Confirmar contraseña</span>
+            <input
+              type="password"
+              autoComplete="new-password"
+              minLength={12}
+              required
+              disabled={passwordSaving}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+            />
+          </label>
+          {authError && (
+            <p className="alert-box" role="alert">
+              {authError}
+            </p>
+          )}
+          <button type="submit" className="btn-primary" disabled={passwordSaving}>
+            {passwordSaving ? 'Guardando...' : 'Guardar contraseña'}
+          </button>
+        </form>
+      )}
+
+      {!showPasswordSetup && !N.admin && showLogin && N.cloudEnabled && (
         <form className="auth-panel" onSubmit={handleLogin} autoComplete="off">
           <div className="panel-head">
             <div>
@@ -587,9 +695,23 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
               {authError}
             </p>
           )}
+          {resetNotice && (
+            <p className="notice-box" role="status">
+              {resetNotice}
+            </p>
+          )}
           <button
             type="button"
             className="btn-link"
+            onClick={handlePasswordReset}
+            disabled={resetSubmitting}
+          >
+            {resetSubmitting ? 'Solicitando enlace...' : 'Olvidé mi contraseña'}
+          </button>
+          <button
+            type="button"
+            className="btn-link"
+            disabled={resetSubmitting}
             onClick={() => {
               setShowAccessRequest((open) => !open)
               setRequestError('')
@@ -601,7 +723,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
         </form>
       )}
 
-      {!N.admin && showLogin && N.cloudEnabled && showAccessRequest && (
+      {!showPasswordSetup && !N.admin && showLogin && N.cloudEnabled && showAccessRequest && (
         <form className="auth-panel" onSubmit={handleAccessRequest}>
           <div className="panel-head">
             <div>
