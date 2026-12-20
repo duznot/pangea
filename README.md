@@ -16,7 +16,7 @@ Sin Supabase configurado, la aplicación queda en **modo local**: las noticias s
 ### Configuración inicial
 
 1. Crea un proyecto en Supabase y abre **SQL Editor**.
-2. Ejecuta el contenido de [`supabase/schema.sql`](./supabase/schema.sql). Crea la tabla de noticias, el bucket público de imágenes, las políticas RLS y las dos publicaciones iniciales.
+2. Ejecuta la migración [`20261220160000_create_shared_news.sql`](./supabase/migrations/20261220160000_create_shared_news.sql) en SQL Editor o aplícala mediante la integración de GitHub. Crea la tabla, el bucket de imágenes, las políticas RLS y las dos publicaciones iniciales.
 3. En **Authentication → Providers**, habilita Email y desactiva los registros públicos. En **Authentication → Users**, crea la cuenta docente autorizada.
 4. Copia la **Project URL** y la **anon/public key** de **Project Settings → API**. Nunca uses ni publiques la `service_role` key.
 5. En Vercel, abre **Project → Settings → Environment Variables** y agrega para Production y Preview:

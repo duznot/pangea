@@ -1,3 +1,4 @@
+-- Initial shared news table, public read policies, teacher write policies, and image bucket.
 create table if not exists public.news (
   id text primary key,
   d text not null,
