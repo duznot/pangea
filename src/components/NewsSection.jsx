@@ -1,0 +1,777 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  NEWS_CATEGORIES,
+  NEWS_THEMES,
+  getNewsTheme,
+  pickRandomThemeId,
+} from '../data/pangea'
+import {
+  MAX_CAPTION_LENGTH,
+  MAX_CONTENT_LENGTH,
+  MAX_TITLE_LENGTH,
+  createPasswordHashEntry,
+  evaluatePasswordStrength,
+  formatRemainingSeconds,
+  processImageFile,
+  sanitizeImageUrl,
+} from '../utils/security'
+
+const EMPTY_FORM = {
+  t: '',
+  x: '',
+  cat: 'Comunicado',
+  img: '',
+  imgAlt: '',
+  themeMode: 'random', // 'random' | themeId
+}
+
+function MediaFrame({ src, alt, className = '', loading }) {
+  return (
+    <div className={`media-frame ${className}`}>
+      <img src={src} alt="" aria-hidden="true" className="media-bg" loading={loading} />
+      <img src={src} alt={alt} className="media-fg" loading={loading} />
+    </div>
+  )
+}
+
+function PasswordHashHelper() {
+  const [open, setOpen] = useState(false)
+  const [nextPw, setNextPw] = useState('')
+  const [showPw, setShowPw] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [generated, setGenerated] = useState(null)
+  const [copied, setCopied] = useState(false)
+
+  const strength = useMemo(() => evaluatePasswordStrength(nextPw), [nextPw])
+
+  const generate = async (e) => {
+    e.preventDefault()
+    if (nextPw.length < 10) return
+    setBusy(true)
+    setCopied(false)
+    try {
+      const entry = await createPasswordHashEntry(nextPw)
+      setGenerated(entry)
+      setNextPw('')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const copyEnv = async () => {
+    if (!generated) return
+    const text = `VITE_PANGEA_AUTH_SALT=${generated.salt}\nVITE_PANGEA_AUTH_HASH=${generated.hash}\nVITE_PANGEA_AUTH_ITERATIONS=${generated.iterations}`
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+
+  return (
+    <div className="pw-helper">
+      <button
+        type="button"
+        className="btn-ghost btn-sm"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+      >
+        {open ? 'Ocultar generador de hash' : 'Cambiar contraseña docente (generar hash)'}
+      </button>
+
+      {open && (
+        <div className="pw-helper-body">
+          <p className="helper-note">
+            La página nunca almacena la contraseña en texto plano. Genera un hash seguro{' '}
+            <strong>PBKDF2-SHA256</strong> y reemplaza los valores en{' '}
+            <code>src/config/auth.js</code> o en tu archivo <code>.env</code> al publicar.
+          </p>
+          <form onSubmit={generate} className="pw-gen-form">
+            <div className="pw-input-wrap">
+              <input
+                type={showPw ? 'text' : 'password'}
+                placeholder="Nueva contraseña (mínimo 10 caracteres)"
+                value={nextPw}
+                onChange={(e) => setNextPw(e.target.value)}
+                autoComplete="new-password"
+                minLength={10}
+                required
+              />
+              <button
+                type="button"
+                className="pw-eye"
+                onClick={() => setShowPw((v) => !v)}
+                aria-label={showPw ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+              >
+                {showPw ? 'Ocultar' : 'Ver'}
+              </button>
+            </div>
+            {nextPw && (
+              <div className={`strength strength-${strength.score}`}>
+                <div className="strength-bar">
+                  <span style={{ width: `${(strength.score / 5) * 100}%` }} />
+                </div>
+                <small>
+                  Seguridad: <strong>{strength.label}</strong> (usa mayúsculas, minúsculas, números
+                  y símbolos)
+                </small>
+              </div>
+            )}
+            <button type="submit" className="btn-secondary btn-sm" disabled={busy || nextPw.length < 10}>
+              {busy ? 'Generando...' : 'Generar hash seguro'}
+            </button>
+          </form>
+
+          {generated && (
+            <div className="hash-result">
+              <pre>{`VITE_PANGEA_AUTH_SALT=${generated.salt}
+VITE_PANGEA_AUTH_HASH=${generated.hash}
+VITE_PANGEA_AUTH_ITERATIONS=${generated.iterations}`}</pre>
+              <button type="button" className="btn-primary btn-sm" onClick={copyEnv}>
+                {copied ? 'Copiado al portapapeles' : 'Copiar configuración .env'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function NewsSection({ N, showLogin, setShowLogin }) {
+  const [pw, setPw] = useState('')
+  const [showPw, setShowPw] = useState(false)
+  const [authError, setAuthError] = useState('')
+  const [checking, setChecking] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+
+  const [form, setForm] = useState(EMPTY_FORM)
+  const [editingId, setEditingId] = useState(null)
+  const [urlInput, setUrlInput] = useState('')
+  const [formError, setFormError] = useState('')
+  const [formNotice, setFormNotice] = useState('')
+  const [imgBusy, setImgBusy] = useState(false)
+  const [dragActive, setDragActive] = useState(false)
+
+  const [filterCat, setFilterCat] = useState('Todas')
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null)
+  const [selectedNews, setSelectedNews] = useState(null)
+
+  const fileInputRef = useRef(null)
+  const formRef = useRef(null)
+
+  const lockedMs = Math.max(0, (N.lockUntil || 0) - now)
+  const isLocked = lockedMs > 0
+
+  // Tick del temporizador cuando el acceso está bloqueado o hay sesión docente activa.
+  useEffect(() => {
+    const hasLock = N.lockUntil && N.lockUntil > Date.now()
+    if (!hasLock && !N.admin) return
+    const intervalMs = hasLock ? 1000 : 30_000
+    const id = setInterval(() => setNow(Date.now()), intervalMs)
+    return () => clearInterval(id)
+  }, [N.lockUntil, N.admin])
+
+  // Cerrar modal de lectura con Escape.
+  useEffect(() => {
+    if (!selectedNews) return
+    const onKey = (e) => {
+      if (e.key === 'Escape') setSelectedNews(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selectedNews])
+
+  const categoriesInUse = useMemo(() => {
+    const set = new Set(N.news.map((item) => item.cat).filter(Boolean))
+    return ['Todas', ...NEWS_CATEGORIES.filter((c) => set.has(c))]
+  }, [N.news])
+
+  const filteredNews = useMemo(() => {
+    if (filterCat === 'Todas') return N.news
+    return N.news.filter((item) => item.cat === filterCat)
+  }, [N.news, filterCat])
+
+  const handleLogin = async (e) => {
+    e.preventDefault()
+    if (isLocked || checking) return
+    setChecking(true)
+    setAuthError('')
+    const res = await N.login(pw)
+    setChecking(false)
+    if (res.ok) {
+      setPw('')
+      setShowLogin(false)
+      setAuthError('')
+    } else if (res.lockedUntil) {
+      setNow(Date.now())
+      setPw('')
+      setAuthError('Demasiados intentos fallidos. Acceso bloqueado temporalmente.')
+    } else if (res.error) {
+      setAuthError(res.error)
+    } else {
+      setAuthError(
+        `Contraseña incorrecta. ${
+          res.remaining === 1
+            ? 'Te queda 1 intento antes del bloqueo.'
+            : `Te quedan ${res.remaining} intentos antes del bloqueo.`
+        }`
+      )
+    }
+  }
+
+  const handleFile = async (file) => {
+    if (!file) return
+    setFormError('')
+    setImgBusy(true)
+    try {
+      const dataUrl = await processImageFile(file)
+      setForm((prev) => ({
+        ...prev,
+        img: dataUrl,
+        imgAlt: prev.imgAlt || file.name.replace(/\.[^.]+$/, '').slice(0, MAX_CAPTION_LENGTH),
+      }))
+      setUrlInput('')
+    } catch (err) {
+      setFormError(err?.message || 'No se pudo procesar la imagen.')
+    } finally {
+      setImgBusy(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+  }
+
+  const applyImageUrl = () => {
+    setFormError('')
+    const clean = sanitizeImageUrl(urlInput)
+    if (!clean) {
+      setFormError('La URL debe ser válida y comenzar con https://')
+      return
+    }
+    setForm((prev) => ({ ...prev, img: clean }))
+    setUrlInput('')
+  }
+
+  const resetForm = () => {
+    setForm(EMPTY_FORM)
+    setEditingId(null)
+    setUrlInput('')
+    setFormError('')
+  }
+
+  const handleSubmit = (e) => {
+    e.preventDefault()
+    setFormError('')
+    setFormNotice('')
+    const payload = {
+      t: form.t,
+      x: form.x,
+      cat: form.cat,
+      img: form.img,
+      imgAlt: form.imgAlt,
+      theme: form.themeMode === 'random' ? pickRandomThemeId(N.news[0]?.theme) : form.themeMode,
+    }
+    const res = editingId ? N.update(editingId, payload) : N.add(payload)
+    if (!res.ok) {
+      setFormError(res.error)
+      return
+    }
+    setFormNotice(
+      editingId
+        ? 'Comunicado actualizado correctamente.'
+        : 'Comunicado publicado con un color Pangea único.'
+    )
+    resetForm()
+    setFilterCat('Todas')
+  }
+
+  const startEdit = (item) => {
+    setEditingId(item.id)
+    setForm({
+      t: item.t,
+      x: item.x,
+      cat: item.cat,
+      img: item.img || '',
+      imgAlt: item.imgAlt || '',
+      themeMode: item.theme,
+    })
+    setFormError('')
+    setFormNotice('')
+    setConfirmDeleteId(null)
+    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+
+  const remainingSessionMin = N.sessionExp
+    ? Math.max(1, Math.ceil((N.sessionExp - now) / 60000))
+    : 30
+
+  return (
+    <div className="news-module">
+      <div className="news-toolbar">
+        <div className="filter-row" role="tablist" aria-label="Filtrar noticias por categoría">
+          {categoriesInUse.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              role="tab"
+              aria-selected={filterCat === cat}
+              className={`chip ${filterCat === cat ? 'on' : ''}`}
+              onClick={() => setFilterCat(cat)}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+
+        <div className="news-toolbar-actions">
+          {!N.admin ? (
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => {
+                setShowLogin((v) => !v)
+                setAuthError('')
+              }}
+            >
+              {showLogin ? 'Cerrar acceso' : 'Acceso docente'}
+            </button>
+          ) : (
+            <div className="admin-pill">
+              <span>Docente · {remainingSessionMin} min</span>
+              <button type="button" className="btn-link" onClick={N.logout}>
+                Cerrar sesión
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {N.storageError && (
+        <p className="alert-box" role="alert">
+          {N.storageError}
+        </p>
+      )}
+
+      {!N.admin && showLogin && (
+        <form className="auth-panel" onSubmit={handleLogin} autoComplete="off">
+          <div className="panel-head">
+            <div>
+              <h3>Acceso exclusivo docente</h3>
+              <p>
+                Solo la persona con la contraseña verificada puede publicar, editar o eliminar
+                noticias.
+              </p>
+            </div>
+            <span className="sec-badge">PBKDF2-SHA256</span>
+          </div>
+
+          <div className="auth-row">
+            <div className="pw-input-wrap">
+              <input
+                type={showPw ? 'text' : 'password'}
+                autoFocus
+                required
+                disabled={isLocked || checking}
+                placeholder="Contraseña docente"
+                value={pw}
+                onChange={(e) => setPw(e.target.value)}
+                autoComplete="current-password"
+              />
+              <button
+                type="button"
+                className="pw-eye"
+                onClick={() => setShowPw((v) => !v)}
+                aria-label={showPw ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+              >
+                {showPw ? 'Ocultar' : 'Ver'}
+              </button>
+            </div>
+            <button type="submit" className="btn-primary" disabled={isLocked || checking}>
+              {checking ? 'Verificando...' : 'Entrar'}
+            </button>
+          </div>
+
+          {isLocked && (
+            <p className="alert-box" role="alert">
+              Acceso bloqueado temporalmente por seguridad. Intenta nuevamente en{' '}
+              <strong>{formatRemainingSeconds(lockedMs)}</strong>.
+            </p>
+          )}
+          {!isLocked && authError && (
+            <p className="alert-box" role="alert">
+              {authError}
+            </p>
+          )}
+          <small className="panel-hint">
+            Protección contra fuerza bruta activa (bloqueo progresivo tras 5 intentos fallidos).
+            Para máxima seguridad en producción con múltiples usuarios, se recomienda conectar un
+            servidor/backend (ej. Supabase o Firebase).
+          </small>
+        </form>
+      )}
+
+      {N.admin && (
+        <div className="composer-panel" ref={formRef}>
+          <div className="panel-head">
+            <div>
+              <h3>{editingId ? 'Editar noticia' : 'Publicar nueva noticia'}</h3>
+              <p>
+                Añade título, categoría, imagen opcional (comprimida y validada) y contenido seguro
+                en texto plano.
+              </p>
+            </div>
+            <span className="sec-badge ok">Sesión protegida</span>
+          </div>
+
+          <form onSubmit={handleSubmit} className="composer-form">
+            <div className="form-grid">
+              <label className="field span-2">
+                <span>
+                  Título <small>({form.t.length}/{MAX_TITLE_LENGTH})</small>
+                </span>
+                <input
+                  required
+                  maxLength={MAX_TITLE_LENGTH}
+                  placeholder="Ej. Participación de PANGEA en el Congreso de Geofísica"
+                  value={form.t}
+                  onChange={(e) => setForm((prev) => ({ ...prev, t: e.target.value }))}
+                />
+              </label>
+
+              <label className="field">
+                <span>Categoría</span>
+                <select
+                  value={form.cat}
+                  onChange={(e) => setForm((prev) => ({ ...prev, cat: e.target.value }))}
+                >
+                  {NEWS_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="field">
+                <span>Color de la tarjeta</span>
+                <div className="color-picker-row">
+                  <button
+                    type="button"
+                    className={`swatch-random ${form.themeMode === 'random' ? 'on' : ''}`}
+                    onClick={() => setForm((prev) => ({ ...prev, themeMode: 'random' }))}
+                    title="Asignar color aleatorio de la paleta Pangea"
+                  >
+                    Aleatorio
+                  </button>
+                  {NEWS_THEMES.map((th) => (
+                    <button
+                      key={th.id}
+                      type="button"
+                      className={`swatch ${form.themeMode === th.id ? 'on' : ''}`}
+                      style={{ '--sw': th.accent }}
+                      title={th.name}
+                      aria-label={`Color ${th.name}`}
+                      onClick={() => setForm((prev) => ({ ...prev, themeMode: th.id }))}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="field">
+              <span>Imagen destacada (opcional · JPG, PNG o WebP, máx. 8 MB)</span>
+              <div
+                className={`dropzone ${dragActive ? 'drag' : ''} ${form.img ? 'has-img' : ''}`}
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setDragActive(true)
+                }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  setDragActive(false)
+                  const file = e.dataTransfer.files?.[0]
+                  if (file) handleFile(file)
+                }}
+              >
+                {form.img ? (
+                  <div className="img-preview-box">
+                    <MediaFrame
+                      src={form.img}
+                      alt={form.imgAlt || 'Vista previa de la noticia'}
+                      className="media-preview"
+                    />
+                    <div className="img-preview-actions">
+                      <input
+                        type="text"
+                        maxLength={MAX_CAPTION_LENGTH}
+                        placeholder="Descripción breve / pie de foto (opcional)"
+                        value={form.imgAlt}
+                        onChange={(e) => setForm((prev) => ({ ...prev, imgAlt: e.target.value }))}
+                      />
+                      <button
+                        type="button"
+                        className="btn-danger btn-sm"
+                        onClick={() => setForm((prev) => ({ ...prev, img: '', imgAlt: '' }))}
+                      >
+                        Quitar imagen
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="dropzone-empty">
+                    <p>
+                      {imgBusy
+                        ? 'Validando y optimizando imagen...'
+                        : 'Arrastra una imagen aquí o selecciónala desde tu equipo'}
+                    </p>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      hidden
+                      onChange={(e) => handleFile(e.target.files?.[0])}
+                    />
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      disabled={imgBusy}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      Subir imagen
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {!form.img && (
+                <div className="url-row">
+                  <input
+                    type="url"
+                    placeholder="O pega una URL segura (https://...)"
+                    value={urlInput}
+                    onChange={(e) => setUrlInput(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={applyImageUrl}
+                    disabled={!urlInput.trim()}
+                  >
+                    Usar URL
+                  </button>
+                </div>
+              )}
+              <small className="panel-hint">
+                Por seguridad se rechazan archivos SVG/HTML y cualquier imagen subida se re-codifica
+                para eliminar metadatos y scripts ocultos.
+              </small>
+            </div>
+
+            <label className="field">
+              <span>
+                Contenido <small>({form.x.length}/{MAX_CONTENT_LENGTH})</small>
+              </span>
+              <textarea
+                required
+                rows={4}
+                maxLength={MAX_CONTENT_LENGTH}
+                placeholder="Escribe los detalles de la noticia, fechas, lugar o instrucciones..."
+                value={form.x}
+                onChange={(e) => setForm((prev) => ({ ...prev, x: e.target.value }))}
+              />
+            </label>
+
+            {formError && (
+              <p className="alert-box" role="alert">
+                {formError}
+              </p>
+            )}
+            {formNotice && <p className="notice-box">{formNotice}</p>}
+
+            <div className="form-actions">
+              <button type="submit" className="btn-primary" disabled={imgBusy}>
+                {editingId ? 'Guardar cambios' : 'Publicar noticia'}
+              </button>
+              {editingId && (
+                <button type="button" className="btn-ghost" onClick={resetForm}>
+                  Cancelar edición
+                </button>
+              )}
+            </div>
+          </form>
+
+          <PasswordHashHelper />
+        </div>
+      )}
+
+      {filteredNews.length === 0 ? (
+        <div className="empty-state">
+          <p>Aún no hay noticias en esta categoría.</p>
+        </div>
+      ) : (
+        <div className="news-grid">
+          {filteredNews.map((item) => {
+            const theme = getNewsTheme(item.theme)
+            const isLong = item.x.length > 210
+            const preview = isLong ? `${item.x.slice(0, 210).trimEnd()}…` : item.x
+
+            return (
+              <article
+                key={item.id}
+                className="news-card"
+                style={{
+                  '--n-accent': theme.accent,
+                  '--n-bg': theme.bg,
+                  '--n-ink': theme.ink,
+                  '--n-soft': theme.soft,
+                }}
+              >
+                {item.img && (
+                  <button
+                    type="button"
+                    className="news-img-btn"
+                    onClick={() => setSelectedNews(item)}
+                    aria-label={`Ampliar imagen de ${item.t}`}
+                  >
+                    <MediaFrame
+                      src={item.img}
+                      alt={item.imgAlt || item.t}
+                      className="media-card"
+                      loading="lazy"
+                    />
+                  </button>
+                )}
+
+                <div className="news-body">
+                  <div className="news-meta">
+                    <span className="news-cat">{item.cat}</span>
+                    <time>{item.d}</time>
+                  </div>
+
+                  <h3>{item.t}</h3>
+                  <p className="news-text">{preview}</p>
+
+                  <div className="news-card-foot">
+                    {(isLong || item.img) && (
+                      <button
+                        type="button"
+                        className="news-read-btn"
+                        onClick={() => setSelectedNews(item)}
+                      >
+                        Leer completo →
+                      </button>
+                    )}
+
+                    {N.admin && (
+                      <div className="news-admin-actions">
+                        <button
+                          type="button"
+                          className="btn-card"
+                          title="Cambiar color aleatoriamente"
+                          onClick={() => N.recolor(item.id)}
+                        >
+                          Cambiar color
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-card"
+                          onClick={() => startEdit(item)}
+                        >
+                          Editar
+                        </button>
+                        {confirmDeleteId === item.id ? (
+                          <span className="confirm-del">
+                            <button
+                              type="button"
+                              className="btn-danger btn-xs"
+                              onClick={() => {
+                                N.del(item.id)
+                                setConfirmDeleteId(null)
+                                if (editingId === item.id) resetForm()
+                              }}
+                            >
+                              Confirmar
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-card"
+                              onClick={() => setConfirmDeleteId(null)}
+                            >
+                              No
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn-card danger"
+                            onClick={() => setConfirmDeleteId(item.id)}
+                          >
+                            Eliminar
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </article>
+            )
+          })}
+        </div>
+      )}
+
+      {selectedNews && (() => {
+        const theme = getNewsTheme(selectedNews.theme)
+        return (
+          <div
+            className="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="news-modal-title"
+            onClick={() => setSelectedNews(null)}
+          >
+            <div
+              className="modal-card"
+              style={{
+                '--n-accent': theme.accent,
+                '--n-bg': theme.bg,
+                '--n-ink': theme.ink,
+                '--n-soft': theme.soft,
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                className="modal-close"
+                onClick={() => setSelectedNews(null)}
+                aria-label="Cerrar noticia"
+              >
+                ×
+              </button>
+              {selectedNews.img && (
+                <figure className="modal-figure">
+                  <MediaFrame
+                    src={selectedNews.img}
+                    alt={selectedNews.imgAlt || selectedNews.t}
+                    className="media-modal"
+                  />
+                  {selectedNews.imgAlt && <figcaption>{selectedNews.imgAlt}</figcaption>}
+                </figure>
+              )}
+              <div className="modal-content">
+                <div className="news-meta">
+                  <span className="news-cat">{selectedNews.cat}</span>
+                  <time>{selectedNews.d}</time>
+                </div>
+                <h3 id="news-modal-title">{selectedNews.t}</h3>
+                {selectedNews.x.split('\n\n').map((para, idx) => (
+                  <p key={idx}>{para}</p>
+                ))}
+              </div>
+            </div>
+          </div>
+        )
+      })()}
+    </div>
+  )
+}
