@@ -1160,6 +1160,41 @@ button:disabled {
   font-size: 14px;
 }
 
+.dropzone-add-button {
+  display: block;
+  margin: 12px auto 0;
+}
+
+.image-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.img-preview-actions label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.img-preview-actions input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 11px;
+  background: #fff;
+  color: var(--ink);
+}
+
+.image-count {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
 /* Contenedor fijo universal para imágenes (se adapta sin recortar ni deformar el recipiente) */
 .media-frame {
   position: relative;
@@ -1195,13 +1230,15 @@ button:disabled {
 .media-preview {
   width: 100%;
   aspect-ratio: 16 / 10;
+  max-height: 160px;
   border-radius: 10px;
   border: 1px solid var(--border);
 }
 
 .media-card {
   width: 100%;
-  aspect-ratio: 16 / 10;
+  aspect-ratio: 16 / 9;
+  max-height: 250px;
   border-bottom: 1px solid rgba(0, 0, 0, 0.06);
 }
 
@@ -1209,6 +1246,89 @@ button:disabled {
   width: 100%;
   height: clamp(240px, 48vh, 460px);
   border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.image-carousel {
+  position: relative;
+  width: 100%;
+}
+
+.image-carousel .media-fg {
+  animation: carousel-image-in 0.35s ease both;
+}
+
+@keyframes carousel-image-in {
+  from {
+    opacity: 0.45;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.carousel-image {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.carousel-controls {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(24, 19, 32, 0.76);
+  color: #fff;
+  font-size: 12px;
+  transform: translateX(-50%);
+}
+
+.carousel-arrow {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.carousel-arrow:hover {
+  background: rgba(255, 255, 255, 0.32);
+}
+
+.carousel-arrow:focus-visible,
+.carousel-image:focus-visible {
+  outline: 2px solid var(--p-cyan);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .image-carousel .media-fg {
+    animation: none;
+  }
+}
+
+.image-carousel figcaption {
+  padding: 10px 24px 0;
+  font-size: 13px;
+  color: var(--muted);
+  font-style: italic;
 }
 
 .img-preview-box {
@@ -1330,17 +1450,7 @@ button:disabled {
   box-shadow: var(--shadow-lg);
 }
 
-.news-img-btn {
-  border: 0;
-  padding: 0;
-  background: none;
-  cursor: pointer;
-  overflow: hidden;
-  display: block;
-  width: 100%;
-}
-
-.news-img-btn:hover .media-fg {
+.carousel-image:hover .media-fg {
   transform: scale(1.03);
 }
 

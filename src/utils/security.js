@@ -4,6 +4,7 @@ export const MAX_IMAGE_RAW_BYTES = 8 * 1024 * 1024 // 8 MB antes de comprimir
 export const MAX_IMAGE_WIDTH = 1200
 export const MAX_IMAGE_HEIGHT = 1200
 export const MAX_IMAGE_DATA_URL_CHARS = 700_000 // ~500 KB base64 aprox.
+export const MAX_IMAGES_PER_POST = 5
 export const MAX_TITLE_LENGTH = 120
 export const MAX_CONTENT_LENGTH = 4000
 export const MAX_CAPTION_LENGTH = 160

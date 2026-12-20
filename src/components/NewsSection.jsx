@@ -8,6 +8,7 @@ import {
 import {
   MAX_CAPTION_LENGTH,
   MAX_CONTENT_LENGTH,
+  MAX_IMAGES_PER_POST,
   MAX_TITLE_LENGTH,
   createPasswordHashEntry,
   evaluatePasswordStrength,
@@ -20,8 +21,7 @@ const EMPTY_FORM = {
   t: '',
   x: '',
   cat: 'Comunicado',
-  img: '',
-  imgAlt: '',
+  images: [],
   themeMode: 'random', // 'random' | themeId
 }
 
@@ -30,6 +30,74 @@ function MediaFrame({ src, alt, className = '', loading }) {
     <div className={`media-frame ${className}`}>
       <img src={src} alt="" aria-hidden="true" className="media-bg" loading={loading} />
       <img src={src} alt={alt} className="media-fg" loading={loading} />
+    </div>
+  )
+}
+
+function ImageCarousel({ images, frameClassName, onImageClick, showCaption = false }) {
+  const [activeIndex, setActiveIndex] = useState(0)
+  const imageKey = images.map((image) => image.src).join('|')
+  const activeImage = images[activeIndex]
+
+  useEffect(() => {
+    setActiveIndex(0)
+  }, [imageKey])
+
+  useEffect(() => {
+    if (images.length < 2 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return undefined
+    }
+    const intervalId = setInterval(() => {
+      setActiveIndex((index) => (index + 1) % images.length)
+    }, 5000)
+    return () => clearInterval(intervalId)
+  }, [images.length])
+
+  if (!activeImage) return null
+
+  const frame = (
+    <MediaFrame
+      key={activeImage.src}
+      src={activeImage.src}
+      alt={activeImage.alt || 'Imagen de la noticia'}
+      className={frameClassName}
+      loading="lazy"
+    />
+  )
+
+  return (
+    <div className="image-carousel">
+      {onImageClick ? (
+        <button type="button" className="carousel-image" onClick={onImageClick}>
+          {frame}
+        </button>
+      ) : (
+        frame
+      )}
+      {images.length > 1 && (
+        <div className="carousel-controls" aria-label="Controles de imágenes">
+          <button
+            type="button"
+            className="carousel-arrow"
+            onClick={() => setActiveIndex((index) => (index - 1 + images.length) % images.length)}
+            aria-label="Imagen anterior"
+          >
+            ‹
+          </button>
+          <span aria-live="polite">
+            {activeIndex + 1} / {images.length}
+          </span>
+          <button
+            type="button"
+            className="carousel-arrow"
+            onClick={() => setActiveIndex((index) => (index + 1) % images.length)}
+            aria-label="Imagen siguiente"
+          >
+            ›
+          </button>
+        </div>
+      )}
+      {showCaption && activeImage.alt && <figcaption>{activeImage.alt}</figcaption>}
     </div>
   )
 }
@@ -221,20 +289,27 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
     }
   }
 
-  const handleFile = async (file) => {
-    if (!file) return
+  const handleFiles = async (fileList) => {
+    const files = Array.from(fileList || [])
+    if (files.length === 0 || imgBusy) return
+    const remaining = MAX_IMAGES_PER_POST - form.images.length
+    if (files.length > remaining) {
+      setFormError(`Puedes añadir hasta ${MAX_IMAGES_PER_POST} imágenes por publicación.`)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      return
+    }
     setFormError('')
     setImgBusy(true)
     try {
-      const dataUrl = await processImageFile(file)
-      setForm((prev) => ({
-        ...prev,
-        img: dataUrl,
-        imgAlt: prev.imgAlt || file.name.replace(/\.[^.]+$/, '').slice(0, MAX_CAPTION_LENGTH),
-      }))
-      setUrlInput('')
+      const processedImages = await Promise.all(
+        files.map(async (file) => ({
+          src: await processImageFile(file),
+          alt: file.name.replace(/\.[^.]+$/, '').slice(0, MAX_CAPTION_LENGTH),
+        }))
+      )
+      setForm((prev) => ({ ...prev, images: [...prev.images, ...processedImages] }))
     } catch (err) {
-      setFormError(err?.message || 'No se pudo procesar la imagen.')
+      setFormError(err?.message || 'No se pudieron procesar las imágenes.')
     } finally {
       setImgBusy(false)
       if (fileInputRef.current) fileInputRef.current.value = ''
@@ -248,7 +323,11 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
       setFormError('La URL debe ser válida y comenzar con https://')
       return
     }
-    setForm((prev) => ({ ...prev, img: clean }))
+    if (form.images.length >= MAX_IMAGES_PER_POST) {
+      setFormError(`Puedes añadir hasta ${MAX_IMAGES_PER_POST} imágenes por publicación.`)
+      return
+    }
+    setForm((prev) => ({ ...prev, images: [...prev.images, { src: clean, alt: '' }] }))
     setUrlInput('')
   }
 
@@ -267,8 +346,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
       t: form.t,
       x: form.x,
       cat: form.cat,
-      img: form.img,
-      imgAlt: form.imgAlt,
+      images: form.images,
       theme: form.themeMode === 'random' ? pickRandomThemeId(N.news[0]?.theme) : form.themeMode,
     }
     const res = editingId ? N.update(editingId, payload) : N.add(payload)
@@ -291,8 +369,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
       t: item.t,
       x: item.x,
       cat: item.cat,
-      img: item.img || '',
-      imgAlt: item.imgAlt || '',
+      images: item.images || (item.img ? [{ src: item.img, alt: item.imgAlt || '' }] : []),
       themeMode: item.theme,
     })
     setFormError('')
@@ -474,9 +551,11 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
             </div>
 
             <div className="field">
-              <span>Imagen destacada (opcional · JPG, PNG o WebP, máx. 8 MB)</span>
+              <span>
+                Imágenes (opcional · hasta {MAX_IMAGES_PER_POST}, JPG, PNG o WebP; máx. 8 MB cada una)
+              </span>
               <div
-                className={`dropzone ${dragActive ? 'drag' : ''} ${form.img ? 'has-img' : ''}`}
+                className={`dropzone ${dragActive ? 'drag' : ''} ${form.images.length ? 'has-img' : ''}`}
                 onDragOver={(e) => {
                   e.preventDefault()
                   setDragActive(true)
@@ -485,65 +564,87 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
                 onDrop={(e) => {
                   e.preventDefault()
                   setDragActive(false)
-                  const file = e.dataTransfer.files?.[0]
-                  if (file) handleFile(file)
+                  handleFiles(e.dataTransfer.files)
                 }}
               >
-                {form.img ? (
-                  <div className="img-preview-box">
-                    <MediaFrame
-                      src={form.img}
-                      alt={form.imgAlt || 'Vista previa de la noticia'}
-                      className="media-preview"
-                    />
-                    <div className="img-preview-actions">
-                      <input
-                        type="text"
-                        maxLength={MAX_CAPTION_LENGTH}
-                        placeholder="Descripción breve / pie de foto (opcional)"
-                        value={form.imgAlt}
-                        onChange={(e) => setForm((prev) => ({ ...prev, imgAlt: e.target.value }))}
-                      />
-                      <button
-                        type="button"
-                        className="btn-danger btn-sm"
-                        onClick={() => setForm((prev) => ({ ...prev, img: '', imgAlt: '' }))}
-                      >
-                        Quitar imagen
-                      </button>
-                    </div>
+                {form.images.length ? (
+                  <div className="image-preview-list">
+                    {form.images.map((image, index) => (
+                      <div className="img-preview-box" key={`${image.src}-${index}`}>
+                        <MediaFrame
+                          src={image.src}
+                          alt={image.alt || `Vista previa de imagen ${index + 1}`}
+                          className="media-preview"
+                        />
+                        <div className="img-preview-actions">
+                          <label>
+                            <span>Descripción de la imagen {index + 1}</span>
+                            <input
+                              type="text"
+                              maxLength={MAX_CAPTION_LENGTH}
+                              placeholder="Descripción breve / pie de foto (opcional)"
+                              value={image.alt}
+                              onChange={(e) =>
+                                setForm((prev) => ({
+                                  ...prev,
+                                  images: prev.images.map((entry, entryIndex) =>
+                                    entryIndex === index ? { ...entry, alt: e.target.value } : entry
+                                  ),
+                                }))
+                              }
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className="btn-danger btn-sm"
+                            onClick={() =>
+                              setForm((prev) => ({
+                                ...prev,
+                                images: prev.images.filter((_, entryIndex) => entryIndex !== index),
+                              }))
+                            }
+                          >
+                            Quitar imagen
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                    <p className="image-count">
+                      {form.images.length} de {MAX_IMAGES_PER_POST} imágenes
+                    </p>
                   </div>
                 ) : (
                   <div className="dropzone-empty">
                     <p>
                       {imgBusy
-                        ? 'Validando y optimizando imagen...'
-                        : 'Arrastra una imagen aquí o selecciónala desde tu equipo'}
+                        ? 'Validando y optimizando imágenes...'
+                        : 'Arrastra varias imágenes aquí o selecciónalas desde tu equipo'}
                     </p>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      hidden
-                      onChange={(e) => handleFile(e.target.files?.[0])}
-                    />
-                    <button
-                      type="button"
-                      className="btn-secondary btn-sm"
-                      disabled={imgBusy}
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      Subir imagen
-                    </button>
                   </div>
                 )}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  multiple
+                  hidden
+                  onChange={(e) => handleFiles(e.target.files)}
+                />
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm dropzone-add-button"
+                  disabled={imgBusy || form.images.length >= MAX_IMAGES_PER_POST}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  {imgBusy ? 'Procesando imágenes...' : form.images.length ? 'Añadir imágenes' : 'Subir imágenes'}
+                </button>
               </div>
 
-              {!form.img && (
+              {form.images.length < MAX_IMAGES_PER_POST && (
                 <div className="url-row">
                   <input
                     type="url"
-                    placeholder="O pega una URL segura (https://...)"
+                    placeholder="O añade una URL segura (https://...)"
                     value={urlInput}
                     onChange={(e) => setUrlInput(e.target.value)}
                   />
@@ -610,6 +711,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
             const theme = getNewsTheme(item.theme)
             const isLong = item.x.length > 210
             const preview = isLong ? `${item.x.slice(0, 210).trimEnd()}…` : item.x
+            const images = item.images || (item.img ? [{ src: item.img, alt: item.imgAlt || '' }] : [])
 
             return (
               <article
@@ -622,20 +724,12 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
                   '--n-soft': theme.soft,
                 }}
               >
-                {item.img && (
-                  <button
-                    type="button"
-                    className="news-img-btn"
-                    onClick={() => setSelectedNews(item)}
-                    aria-label={`Ampliar imagen de ${item.t}`}
-                  >
-                    <MediaFrame
-                      src={item.img}
-                      alt={item.imgAlt || item.t}
-                      className="media-card"
-                      loading="lazy"
-                    />
-                  </button>
+                {images.length > 0 && (
+                  <ImageCarousel
+                    images={images}
+                    frameClassName="media-card"
+                    onImageClick={() => setSelectedNews(item)}
+                  />
                 )}
 
                 <div className="news-body">
@@ -648,7 +742,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
                   <p className="news-text">{preview}</p>
 
                   <div className="news-card-foot">
-                    {(isLong || item.img) && (
+                    {(isLong || images.length > 0) && (
                       <button
                         type="button"
                         className="news-read-btn"
@@ -717,6 +811,9 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
 
       {selectedNews && (() => {
         const theme = getNewsTheme(selectedNews.theme)
+        const images = selectedNews.images || (
+          selectedNews.img ? [{ src: selectedNews.img, alt: selectedNews.imgAlt || '' }] : []
+        )
         return (
           <div
             className="modal-backdrop"
@@ -743,14 +840,13 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
               >
                 ×
               </button>
-              {selectedNews.img && (
+              {images.length > 0 && (
                 <figure className="modal-figure">
-                  <MediaFrame
-                    src={selectedNews.img}
-                    alt={selectedNews.imgAlt || selectedNews.t}
-                    className="media-modal"
+                  <ImageCarousel
+                    images={images}
+                    frameClassName="media-modal"
+                    showCaption
                   />
-                  {selectedNews.imgAlt && <figcaption>{selectedNews.imgAlt}</figcaption>}
                 </figure>
               )}
               <div className="modal-content">

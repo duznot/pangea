@@ -9,6 +9,7 @@ import {
 import {
   MAX_CAPTION_LENGTH,
   MAX_CONTENT_LENGTH,
+  MAX_IMAGES_PER_POST,
   clearLockoutState,
   generateId,
   getLockoutState,
@@ -24,6 +25,24 @@ const NEWS_KEY = 'pangea_news_v2'
 const LEGACY_KEY = 'pangea_news'
 const SESSION_KEY = 'pangea_teacher_session'
 
+function normalizeImages(images, legacyImage, legacyAlt) {
+  const candidates = Array.isArray(images)
+    ? images
+    : legacyImage
+      ? [{ src: legacyImage, alt: legacyAlt }]
+      : []
+  return candidates.slice(0, MAX_IMAGES_PER_POST).reduce((valid, image) => {
+    const src = sanitizeImageUrl(typeof image === 'string' ? image : image?.src)
+    if (src) {
+      valid.push({
+        src,
+        alt: sanitizeText(typeof image === 'object' ? image?.alt || '' : '', MAX_CAPTION_LENGTH),
+      })
+    }
+    return valid
+  }, [])
+}
+
 function normalizeItem(raw, previousTheme) {
   if (!isPlainObject(raw)) return null
   const title = sanitizeTitle(raw.t)
@@ -33,6 +52,7 @@ function normalizeItem(raw, previousTheme) {
     ? raw.theme
     : pickRandomThemeId(previousTheme)
   const cat = NEWS_CATEGORIES.includes(raw.cat) ? raw.cat : 'Comunicado'
+  const images = normalizeImages(raw.images, raw.img, raw.imgAlt)
   return {
     id: typeof raw.id === 'string' || typeof raw.id === 'number' ? String(raw.id) : generateId(),
     d: sanitizeText(raw.d || new Date().toLocaleDateString('es-CO'), 40),
@@ -40,8 +60,9 @@ function normalizeItem(raw, previousTheme) {
     theme: validTheme,
     t: title,
     x: content,
-    img: sanitizeImageUrl(raw.img),
-    imgAlt: sanitizeTitle(raw.imgAlt || '').slice(0, MAX_CAPTION_LENGTH),
+    images,
+    img: images[0]?.src || '',
+    imgAlt: images[0]?.alt || '',
   }
 }
 
@@ -186,14 +207,16 @@ export default function useNews() {
     }
   }, [])
 
-  const add = useCallback(({ t, x, cat, img, imgAlt, theme }) => {
+  const add = useCallback(({ t, x, cat, images, img, imgAlt, theme }) => {
     const cleanTitle = sanitizeTitle(t)
     const cleanContent = sanitizeText(x, MAX_CONTENT_LENGTH)
     if (!cleanTitle || !cleanContent) {
       return { ok: false, error: 'El título y el contenido son obligatorios.' }
     }
-    const cleanImg = sanitizeImageUrl(img || '')
-    const cleanAlt = sanitizeTitle(imgAlt || '').slice(0, MAX_CAPTION_LENGTH)
+    if (Array.isArray(images) && images.length > MAX_IMAGES_PER_POST) {
+      return { ok: false, error: `Puedes añadir hasta ${MAX_IMAGES_PER_POST} imágenes por publicación.` }
+    }
+    const cleanImages = normalizeImages(images, img, imgAlt)
     const cleanCat = NEWS_CATEGORIES.includes(cat) ? cat : 'Comunicado'
     const formattedDate = new Date().toLocaleDateString('es-CO', {
       day: 'numeric',
@@ -212,22 +235,25 @@ export default function useNews() {
         theme: chosenTheme,
         t: cleanTitle,
         x: cleanContent,
-        img: cleanImg,
-        imgAlt: cleanAlt,
+        images: cleanImages,
+        img: cleanImages[0]?.src || '',
+        imgAlt: cleanImages[0]?.alt || '',
       }
       return [item, ...prev]
     })
     return { ok: true }
   }, [commitNews])
 
-  const update = useCallback((id, { t, x, cat, img, imgAlt, theme }) => {
+  const update = useCallback((id, { t, x, cat, images, img, imgAlt, theme }) => {
     const cleanTitle = sanitizeTitle(t)
     const cleanContent = sanitizeText(x, MAX_CONTENT_LENGTH)
     if (!cleanTitle || !cleanContent) {
       return { ok: false, error: 'El título y el contenido son obligatorios.' }
     }
-    const cleanImg = sanitizeImageUrl(img || '')
-    const cleanAlt = sanitizeTitle(imgAlt || '').slice(0, MAX_CAPTION_LENGTH)
+    if (Array.isArray(images) && images.length > MAX_IMAGES_PER_POST) {
+      return { ok: false, error: `Puedes añadir hasta ${MAX_IMAGES_PER_POST} imágenes por publicación.` }
+    }
+    const cleanImages = normalizeImages(images, img, imgAlt)
     const cleanCat = NEWS_CATEGORIES.includes(cat) ? cat : 'Comunicado'
 
     commitNews((prev) =>
@@ -238,8 +264,9 @@ export default function useNews() {
               t: cleanTitle,
               x: cleanContent,
               cat: cleanCat,
-              img: cleanImg,
-              imgAlt: cleanAlt,
+              images: cleanImages,
+              img: cleanImages[0]?.src || '',
+              imgAlt: cleanImages[0]?.alt || '',
               theme: NEWS_THEMES.some((th) => th.id === theme) ? theme : item.theme,
             }
           : item
