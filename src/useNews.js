@@ -358,11 +358,11 @@ export default function useNews() {
 
   const clearPasswordRecovery = useCallback(() => setPasswordRecovery(false), [])
 
-  const requestTeacherAccess = useCallback(async ({ fullName, email, altcha }) => {
+  const requestTeacherAccess = useCallback(async ({ fullName, email, turnstileToken }) => {
     if (!supabase) return { ok: false, error: 'Supabase no está configurado.' }
     try {
       const { data, error } = await supabase.functions.invoke('teacher-access-request', {
-        body: { mode: 'submit', fullName, email, altcha },
+        body: { mode: 'submit', fullName, email, turnstileToken },
       })
       if (error) throw error
       if (data?.error) return { ok: false, error: data.error }

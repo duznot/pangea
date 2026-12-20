@@ -13,7 +13,6 @@ import {
   processImageFile,
   sanitizeImageUrl,
 } from '../utils/security'
-import { supabaseUrl } from '../config/supabase'
 
 const EMPTY_FORM = {
   t: '',
@@ -21,6 +20,83 @@ const EMPTY_FORM = {
   cat: 'Comunicado',
   images: [],
   themeMode: 'random', // 'random' | themeId
+}
+
+const TURNSTILE_SITE_KEY = '0x4AAAAAAG5k9Aq2DPRV1s_9'
+const TURNSTILE_ACTION = 'teacher_access_request'
+let turnstileScriptPromise
+
+function loadTurnstileScript() {
+  if (window.turnstile) return Promise.resolve(window.turnstile)
+  if (!turnstileScriptPromise) {
+    turnstileScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script')
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+      script.async = true
+      script.defer = true
+      script.onload = () => {
+        if (window.turnstile) resolve(window.turnstile)
+        else reject(new Error('Turnstile no se inicializó correctamente.'))
+      }
+      script.onerror = () => {
+        script.remove()
+        reject(new Error('No se pudo cargar el servicio Turnstile.'))
+      }
+      document.head.appendChild(script)
+    }).catch((error) => {
+      turnstileScriptPromise = null
+      throw error
+    })
+  }
+  return turnstileScriptPromise
+}
+
+function TurnstileWidget({ onToken }) {
+  const containerRef = useRef(null)
+  const widgetIdRef = useRef(null)
+  const [widgetError, setWidgetError] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    setWidgetError('')
+    loadTurnstileScript()
+      .then((turnstile) => {
+        if (cancelled || !containerRef.current) return
+        widgetIdRef.current = turnstile.render(containerRef.current, {
+          sitekey: TURNSTILE_SITE_KEY,
+          action: TURNSTILE_ACTION,
+          callback: (token) => {
+            setWidgetError('')
+            onToken(token)
+          },
+          'expired-callback': () => onToken(''),
+          'error-callback': () => {
+            onToken('')
+            setWidgetError('Turnstile no pudo validar la solicitud. Recarga el CAPTCHA e inténtalo de nuevo.')
+          },
+          'timeout-callback': () => onToken(''),
+        })
+      })
+      .catch((error) => {
+        if (!cancelled) setWidgetError(error.message)
+      })
+
+    return () => {
+      cancelled = true
+      if (widgetIdRef.current !== null && window.turnstile) {
+        window.turnstile.remove(widgetIdRef.current)
+        widgetIdRef.current = null
+      }
+      onToken('')
+    }
+  }, [onToken])
+
+  return (
+    <div className="turnstile-widget">
+      <div ref={containerRef} />
+      {widgetError && <p className="alert-box" role="alert">{widgetError}</p>}
+    </div>
+  )
 }
 
 function MediaFrame({
@@ -238,6 +314,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
   const [requestError, setRequestError] = useState('')
   const [requestNotice, setRequestNotice] = useState('')
   const [captchaNonce, setCaptchaNonce] = useState(0)
+  const [turnstileToken, setTurnstileToken] = useState('')
   const [reviewingRequestId, setReviewingRequestId] = useState('')
   const [reviewNotice, setReviewNotice] = useState('')
   const [reviewError, setReviewError] = useState('')
@@ -250,7 +327,6 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
 
   const fileInputRef = useRef(null)
   const formRef = useRef(null)
-  const altchaChallengeUrl = `${supabaseUrl.replace(/\/$/, '')}/functions/v1/teacher-access-request?mode=challenge`
   const showPasswordSetup = passwordSetup || N.passwordRecovery
 
   useEffect(() => {
@@ -278,13 +354,6 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
   useEffect(() => {
     if (N.superadmin) N.loadAccessRequests()
   }, [N.superadmin, N.loadAccessRequests])
-
-  useEffect(() => {
-    if (!showAccessRequest || !N.cloudEnabled) return
-    Promise.all([import('altcha'), import('altcha/i18n/es-419')]).catch((error) => {
-      setRequestError(`No se pudo cargar el CAPTCHA: ${error.message}`)
-    })
-  }, [showAccessRequest, N.cloudEnabled])
 
   const categoriesInUse = useMemo(() => {
     const set = new Set(N.news.map((item) => item.cat).filter(Boolean))
@@ -362,19 +431,19 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
     setRequestSubmitting(true)
     const form = e.currentTarget
     const formData = new FormData(form)
-    const altcha = formData.get('altcha')
-    if (typeof altcha !== 'string' || !altcha) {
+    if (!turnstileToken) {
       setRequestSubmitting(false)
-      setRequestError('Completa el CAPTCHA antes de enviar la solicitud.')
+      setRequestError('Completa Turnstile antes de enviar la solicitud.')
       return
     }
 
     const result = await N.requestTeacherAccess({
       fullName: String(formData.get('fullName') || ''),
       email: String(formData.get('email') || ''),
-      altcha,
+      turnstileToken,
     })
     setRequestSubmitting(false)
+    setTurnstileToken('')
     setCaptchaNonce((nonce) => nonce + 1)
     if (!result.ok) {
       setRequestError(result.error)
@@ -733,7 +802,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
                 aprueba, recibirás una invitación para crear tu contraseña.
               </p>
             </div>
-            <span className="sec-badge">ALTCHA</span>
+            <span className="sec-badge">Cloudflare Turnstile</span>
           </div>
 
           <label className="field">
@@ -759,14 +828,9 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
               placeholder="profesor@universidad.edu.co"
             />
           </label>
-          <altcha-widget
+          <TurnstileWidget
             key={captchaNonce}
-            challenge={`${altchaChallengeUrl}&v=${captchaNonce}`}
-            language="es-419"
-            name="altcha"
-            type="checkbox"
-            auto="off"
-            workers="2"
+            onToken={setTurnstileToken}
           />
           {requestError && (
             <p className="alert-box" role="alert">
