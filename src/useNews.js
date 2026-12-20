@@ -1,5 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
-import { AUTH_CONFIG } from './config/auth'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { supabase, supabaseConfigured } from './config/supabase'
 import {
   NEWS_CATEGORIES,
@@ -11,20 +10,14 @@ import {
   MAX_CAPTION_LENGTH,
   MAX_CONTENT_LENGTH,
   MAX_IMAGES_PER_POST,
-  clearLockoutState,
   generateId,
-  getLockoutState,
   isPlainObject,
-  registerFailedAttempt,
   sanitizeImageUrl,
   sanitizeText,
   sanitizeTitle,
-  verifyTeacherPassword,
 } from './utils/security'
 
 const NEWS_KEY = 'pangea_news_v2'
-const LEGACY_KEY = 'pangea_news'
-const SESSION_KEY = 'pangea_teacher_session'
 const NEWS_IMAGES_BUCKET = 'news-images'
 
 async function uploadNewsImages(images, postId) {
@@ -112,82 +105,68 @@ function normalizeItem(raw, previousTheme) {
   }
 }
 
-function isLegacyTestPost(item) {
-  if (!item) return false
-  const t = String(item.t || '').trim().toLowerCase()
-  const x = String(item.x || '').trim().toLowerCase()
-  return t === 'asdasd' && x === 'asda'
-}
-
-function loadInitialNews() {
-  try {
-    // Limpiar la clave antigua para evitar volver a migrar pruebas del menú anterior.
-    localStorage.removeItem(LEGACY_KEY)
-    const raw = localStorage.getItem(NEWS_KEY)
-    if (!raw) return SEED_NEWS
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return SEED_NEWS
-    const out = []
-    let prevTheme = ''
-    let removedAny = false
-    for (const entry of parsed) {
-      if (isLegacyTestPost(entry)) {
-        removedAny = true
-        continue
-      }
-      const clean = normalizeItem(entry, prevTheme)
-      if (clean) {
-        out.push(clean)
-        prevTheme = clean.theme
-      }
+async function getFunctionErrorMessage(error) {
+  const response = error?.context
+  if (response && typeof response.clone === 'function') {
+    try {
+      const body = await response.clone().json()
+      if (typeof body?.error === 'string') return body.error
+    } catch {
+      // Use the function client's error below when the response is not JSON.
     }
-    const finalNews = out.length > 0 ? out : SEED_NEWS
-    if (removedAny) {
-      localStorage.setItem(NEWS_KEY, JSON.stringify(finalNews))
-    }
-    return finalNews
-  } catch {
-    return SEED_NEWS
   }
-}
-
-function readValidSession() {
-  try {
-    const raw = sessionStorage.getItem(SESSION_KEY)
-    if (!raw) return 0
-    const exp = Number(JSON.parse(raw)?.exp) || 0
-    if (exp > Date.now()) return exp
-    sessionStorage.removeItem(SESSION_KEY)
-    return 0
-  } catch {
-    return 0
-  }
-}
-
-function persistNews(items) {
-  try {
-    localStorage.setItem(NEWS_KEY, JSON.stringify(items))
-    return ''
-  } catch {
-    return 'No se pudo guardar en el navegador porque el almacenamiento local está lleno. Elimina noticias antiguas o usa imágenes más pequeñas.'
-  }
+  return error?.message || 'La función de Supabase no respondió correctamente.'
 }
 
 export default function useNews() {
-  const [news, setNews] = useState(() => (supabaseConfigured ? SEED_NEWS : loadInitialNews()))
+  const [news, setNews] = useState(SEED_NEWS)
   const [storageError, setStorageError] = useState('')
   const [loadingNews, setLoadingNews] = useState(supabaseConfigured)
-  const [cloudSession, setCloudSession] = useState(null)
-  const [sessionExp, setSessionExp] = useState(() =>
-    supabaseConfigured ? 0 : readValidSession()
-  )
-  const [lockUntil, setLockUntil] = useState(() => {
-    if (supabaseConfigured) return 0
-    const s = getLockoutState()
-    return s.until > Date.now() ? s.until : 0
-  })
+  const [profile, setProfile] = useState(null)
+  const [accountError, setAccountError] = useState('')
+  const [accessRequests, setAccessRequests] = useState([])
+  const [accessUsers, setAccessUsers] = useState([])
+  const [accessRequestsLoading, setAccessRequestsLoading] = useState(false)
+  const profileRequestId = useRef(0)
+  const [sessionExp, setSessionExp] = useState(0)
 
-  const admin = supabaseConfigured ? Boolean(cloudSession?.user) : sessionExp > 0
+  const admin = supabaseConfigured
+    ? ['teacher', 'superadmin'].includes(profile?.role)
+    : false
+  const superadmin = supabaseConfigured && profile?.role === 'superadmin'
+
+  const loadProfile = useCallback(async (session) => {
+    const requestId = ++profileRequestId.current
+    if (!session?.user) {
+      setProfile(null)
+      setAccountError('')
+      return null
+    }
+
+    try {
+      const { data, error } = await supabase
+        .from('user_profiles')
+        .select('full_name, role')
+        .eq('user_id', session.user.id)
+        .maybeSingle()
+      if (error) throw error
+      if (requestId !== profileRequestId.current) return null
+
+      setProfile(data)
+      setAccountError(
+        data?.role === 'pending' || !data
+          ? 'Tu cuenta todavía no tiene acceso docente aprobado.'
+          : ''
+      )
+      return data
+    } catch (error) {
+      if (requestId === profileRequestId.current) {
+        setProfile(null)
+        setAccountError(`No se pudo verificar el permiso de la cuenta: ${error.message}`)
+      }
+      return null
+    }
+  }, [])
 
   const refreshSharedNews = useCallback(async () => {
     if (!supabase) return { ok: false, error: 'Supabase no está configurado.' }
@@ -222,22 +201,27 @@ export default function useNews() {
 
   useEffect(() => {
     if (!supabase) {
-      console.warn('[PANGEA] Supabase no está configurado; las publicaciones se guardan solo en este navegador.')
+      console.error('[PANGEA] Supabase no está configurado; se bloquean el inicio de sesión y las publicaciones.')
       return undefined
     }
 
     console.info('[PANGEA] Supabase configurado; conectando con las publicaciones compartidas.')
 
     const { data: authData } = supabase.auth.onAuthStateChange((event, session) => {
-      setCloudSession(session)
       setSessionExp(session?.expires_at ? session.expires_at * 1000 : 0)
+      if (!session) {
+        setProfile(null)
+        setAccountError('')
+      } else {
+        Promise.resolve().then(() => loadProfile(session))
+      }
       console.info('[PANGEA] Estado de sesión Supabase actualizado.', {
         event,
         authenticated: Boolean(session?.user),
       })
     })
 
-    supabase.auth.getSession().then(({ data, error }) => {
+    supabase.auth.getSession().then(async ({ data, error }) => {
       if (error) {
         console.error('[PANGEA] No se pudo comprobar la sesión Supabase.', {
           code: error.code,
@@ -246,8 +230,8 @@ export default function useNews() {
         setStorageError(`No se pudo verificar la sesión docente: ${error.message}`)
         return
       }
-      setCloudSession(data.session)
       setSessionExp(data.session?.expires_at ? data.session.expires_at * 1000 : 0)
+      await loadProfile(data.session)
       console.info('[PANGEA] Comprobación de sesión Supabase completada.', {
         authenticated: Boolean(data.session?.user),
       })
@@ -277,32 +261,7 @@ export default function useNews() {
       authData.subscription.unsubscribe()
       supabase.removeChannel(channel)
     }
-  }, [refreshSharedNews])
-
-  // Cerrar sesión automáticamente al expirar el tiempo.
-  useEffect(() => {
-    if (supabase || !sessionExp) return
-    const ms = Math.max(0, sessionExp - Date.now())
-    const timer = setTimeout(() => {
-      setSessionExp(0)
-      try {
-        sessionStorage.removeItem(SESSION_KEY)
-      } catch {
-        // ignore
-      }
-    }, ms)
-    return () => clearTimeout(timer)
-  }, [sessionExp])
-
-  const commitNews = useCallback((updater) => {
-    setNews((prev) => {
-      const next = updater(prev)
-      const err = persistNews(next)
-      if (err) setStorageError(err)
-      else setStorageError('')
-      return next
-    })
-  }, [])
+  }, [loadProfile, refreshSharedNews])
 
   const logout = useCallback(async () => {
     if (supabase) {
@@ -312,20 +271,15 @@ export default function useNews() {
           setStorageError(`No se pudo cerrar la sesión: ${error.message}`)
           return { ok: false, error: error.message }
         }
-        setCloudSession(null)
         setSessionExp(0)
+        setProfile(null)
         return { ok: true }
       } catch (error) {
         setStorageError(`No se pudo cerrar la sesión: ${error.message}`)
         return { ok: false, error: error.message }
       }
     }
-    setSessionExp(0)
-    try {
-      sessionStorage.removeItem(SESSION_KEY)
-    } catch {
-      // ignore
-    }
+    return { ok: false, error: 'Supabase no está configurado; no hay una sesión que cerrar.' }
   }, [])
 
   const login = useCallback(async (email, password) => {
@@ -342,8 +296,15 @@ export default function useNews() {
           })
           return { ok: false, error: error.message }
         }
-        setCloudSession(data.session)
         setSessionExp(data.session?.expires_at ? data.session.expires_at * 1000 : 0)
+        const signedInProfile = await loadProfile(data.session)
+        if (!['teacher', 'superadmin'].includes(signedInProfile?.role)) {
+          await supabase.auth.signOut()
+          return {
+            ok: false,
+            error: 'Tu cuenta todavía no tiene acceso docente aprobado.',
+          }
+        }
         return { ok: true }
       } catch (error) {
         console.error('[PANGEA] Falló el inicio de sesión Supabase.', {
@@ -353,41 +314,74 @@ export default function useNews() {
       }
     }
 
-    const currentLock = getLockoutState()
-    if (currentLock.until > Date.now()) {
-      setLockUntil(currentLock.until)
-      return { ok: false, lockedUntil: currentLock.until, remaining: 0 }
+    return {
+      ok: false,
+      error: 'Supabase no está configurado; no se puede iniciar sesión ni publicar.',
     }
+  }, [loadProfile])
+
+  const requestTeacherAccess = useCallback(async ({ fullName, email, altcha }) => {
+    if (!supabase) return { ok: false, error: 'Supabase no está configurado.' }
     try {
-      const ok = await verifyTeacherPassword(password, AUTH_CONFIG)
-      if (ok) {
-        clearLockoutState()
-        setLockUntil(0)
-        const exp = Date.now() + AUTH_CONFIG.sessionTtlMs
-        setSessionExp(exp)
-        try {
-          sessionStorage.setItem(SESSION_KEY, JSON.stringify({ exp }))
-        } catch {
-          // ignore
-        }
-        return { ok: true }
-      }
-      const next = registerFailedAttempt(AUTH_CONFIG.maxAttempts)
-      if (next.until > Date.now()) {
-        setLockUntil(next.until)
-        return { ok: false, lockedUntil: next.until, remaining: 0 }
-      }
-      return {
-        ok: false,
-        lockedUntil: 0,
-        remaining: Math.max(0, AUTH_CONFIG.maxAttempts - next.fails),
-      }
-    } catch (err) {
-      return { ok: false, error: err?.message || 'Error al verificar la contraseña.' }
+      const { data, error } = await supabase.functions.invoke('teacher-access-request', {
+        body: { mode: 'submit', fullName, email, altcha },
+      })
+      if (error) throw error
+      if (data?.error) return { ok: false, error: data.error }
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: await getFunctionErrorMessage(error) }
     }
   }, [])
 
+  const loadAccessRequests = useCallback(async () => {
+    if (!supabase || !superadmin) {
+      return { ok: false, error: 'Solo el superusuario puede revisar solicitudes.' }
+    }
+    setAccessRequestsLoading(true)
+    try {
+      const { data, error } = await supabase.functions.invoke('manage-teacher-requests', {
+        body: { action: 'list' },
+      })
+      if (error) throw error
+      if (data?.error) throw new Error(data.error)
+      setAccessRequests(data.requests || [])
+      setAccessUsers(data.users || [])
+      return { ok: true }
+    } catch (error) {
+      const message = await getFunctionErrorMessage(error)
+      setStorageError(`No se pudieron cargar las solicitudes: ${message}`)
+      return { ok: false, error: message }
+    } finally {
+      setAccessRequestsLoading(false)
+    }
+  }, [superadmin])
+
+  const reviewAccessRequest = useCallback(async (id, action) => {
+    if (!supabase || !superadmin) {
+      return { ok: false, error: 'Solo el superusuario puede revisar solicitudes.' }
+    }
+    try {
+      const { data, error } = await supabase.functions.invoke('manage-teacher-requests', {
+        body: { action, id },
+      })
+      if (error) throw error
+      if (data?.error) throw new Error(data.error)
+      const refreshed = await loadAccessRequests()
+      if (!refreshed.ok) return refreshed
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: await getFunctionErrorMessage(error) }
+    }
+  }, [loadAccessRequests, superadmin])
+
   const add = useCallback(async ({ t, x, cat, images, img, imgAlt, theme }) => {
+    if (!supabaseConfigured) {
+      return { ok: false, error: 'Supabase no está configurado; no se guardó la publicación.' }
+    }
+    if (!admin) {
+      return { ok: false, error: 'Inicia sesión con una cuenta docente aprobada para publicar.' }
+    }
     const cleanTitle = sanitizeTitle(t)
     const cleanContent = sanitizeText(x, MAX_CONTENT_LENGTH)
     if (!cleanTitle || !cleanContent) {
@@ -418,38 +412,36 @@ export default function useNews() {
       imgAlt: cleanImages[0]?.alt || '',
     }
 
-    if (supabase) {
-      try {
-        const uploadedImages = await uploadNewsImages(item.images, item.id)
-        const { data, error } = await supabase
-          .from('news')
-          .insert(toNewsRow({ ...item, images: uploadedImages }))
-          .select()
-          .single()
-        if (error) throw error
-        setNews((prev) => [normalizeItem(data), ...prev.filter((entry) => entry.id !== item.id)])
-        setStorageError('')
-        console.info('[PANGEA] Publicación guardada en Supabase.', { id: item.id })
-      } catch (error) {
-        console.error('[PANGEA] No se pudo guardar la publicación en Supabase.', {
-          code: error?.code,
-          message: error?.message,
-        })
-        const message = `No se pudo publicar la noticia: ${error.message}`
-        setStorageError(message)
-        return { ok: false, error: message }
-      }
-      return { ok: true }
+    try {
+      const uploadedImages = await uploadNewsImages(item.images, item.id)
+      const { data, error } = await supabase
+        .from('news')
+        .insert(toNewsRow({ ...item, images: uploadedImages }))
+        .select()
+        .single()
+      if (error) throw error
+      setNews((prev) => [normalizeItem(data), ...prev.filter((entry) => entry.id !== item.id)])
+      setStorageError('')
+      console.info('[PANGEA] Publicación guardada en Supabase.', { id: item.id })
+    } catch (error) {
+      console.error('[PANGEA] No se pudo guardar la publicación en Supabase.', {
+        code: error?.code,
+        message: error?.message,
+      })
+      const message = `No se pudo publicar la noticia: ${error.message}`
+      setStorageError(message)
+      return { ok: false, error: message }
     }
-
-    commitNews((prev) => [item, ...prev])
-    console.warn('[PANGEA] Publicación guardada solo en localStorage; no se compartirá.', {
-      id: item.id,
-    })
     return { ok: true }
-  }, [commitNews, news])
+  }, [admin, news])
 
   const update = useCallback(async (id, { t, x, cat, images, img, imgAlt, theme }) => {
+    if (!supabaseConfigured) {
+      return { ok: false, error: 'Supabase no está configurado; no se guardaron los cambios.' }
+    }
+    if (!admin) {
+      return { ok: false, error: 'Inicia sesión con una cuenta docente aprobada para editar.' }
+    }
     const cleanTitle = sanitizeTitle(t)
     const cleanContent = sanitizeText(x, MAX_CONTENT_LENGTH)
     if (!cleanTitle || !cleanContent) {
@@ -473,75 +465,69 @@ export default function useNews() {
       theme: NEWS_THEMES.some((th) => th.id === theme) ? theme : currentItem.theme,
     }
 
-    if (supabase) {
-      try {
-        const uploadedImages = await uploadNewsImages(updatedItem.images, id)
-        const { data, error } = await supabase
-          .from('news')
-          .update(toNewsRow({ ...updatedItem, images: uploadedImages }))
-          .eq('id', id)
-          .select()
-          .single()
-        if (error) throw error
-        setNews((prev) => prev.map((item) => item.id === id ? normalizeItem(data) : item))
-        setStorageError('')
-      } catch (error) {
-        const message = `No se pudo actualizar la noticia: ${error.message}`
-        setStorageError(message)
-        return { ok: false, error: message }
-      }
-      return { ok: true }
+    try {
+      const uploadedImages = await uploadNewsImages(updatedItem.images, id)
+      const { data, error } = await supabase
+        .from('news')
+        .update(toNewsRow({ ...updatedItem, images: uploadedImages }))
+        .eq('id', id)
+        .select()
+        .single()
+      if (error) throw error
+      setNews((prev) => prev.map((item) => item.id === id ? normalizeItem(data) : item))
+      setStorageError('')
+    } catch (error) {
+      const message = `No se pudo actualizar la noticia: ${error.message}`
+      setStorageError(message)
+      return { ok: false, error: message }
     }
-
-    commitNews((prev) =>
-      prev.map((item) => item.id === id ? updatedItem : item)
-    )
     return { ok: true }
-  }, [commitNews, news])
+  }, [admin, news])
 
   const del = useCallback(async (id) => {
-    if (supabase) {
-      try {
-        const { error } = await supabase.from('news').delete().eq('id', id)
-        if (error) throw error
-        setNews((prev) => prev.filter((item) => item.id !== id))
-        setStorageError('')
-        return { ok: true }
-      } catch (error) {
-        setStorageError(`No se pudo eliminar la noticia: ${error.message}`)
-        return { ok: false, error: error.message }
-      }
+    if (!supabaseConfigured) {
+      return { ok: false, error: 'Supabase no está configurado; no se eliminó la publicación.' }
     }
-    commitNews((prev) => prev.filter((item) => item.id !== id))
-    return { ok: true }
-  }, [commitNews])
+    if (!admin) {
+      return { ok: false, error: 'Inicia sesión con una cuenta docente aprobada para eliminar.' }
+    }
+    try {
+      const { error } = await supabase.from('news').delete().eq('id', id)
+      if (error) throw error
+      setNews((prev) => prev.filter((item) => item.id !== id))
+      setStorageError('')
+      return { ok: true }
+    } catch (error) {
+      setStorageError(`No se pudo eliminar la noticia: ${error.message}`)
+      return { ok: false, error: error.message }
+    }
+  }, [admin])
 
   const recolor = useCallback(async (id) => {
+    if (!supabaseConfigured) {
+      return { ok: false, error: 'Supabase no está configurado; no se cambió el color.' }
+    }
+    if (!admin) {
+      return { ok: false, error: 'Inicia sesión con una cuenta docente aprobada para editar.' }
+    }
     const currentItem = news.find((item) => item.id === id)
     if (!currentItem) return { ok: false, error: 'No se encontró la noticia.' }
     const theme = pickRandomThemeId(currentItem.theme)
-    if (supabase) {
-      try {
-        const { error } = await supabase.from('news').update({ theme }).eq('id', id)
-        if (error) throw error
-        setNews((prev) => prev.map((item) => item.id === id ? { ...item, theme } : item))
-        setStorageError('')
-        return { ok: true }
-      } catch (error) {
-        setStorageError(`No se pudo cambiar el color: ${error.message}`)
-        return { ok: false, error: error.message }
-      }
+    try {
+      const { error } = await supabase.from('news').update({ theme }).eq('id', id)
+      if (error) throw error
+      setNews((prev) => prev.map((item) => item.id === id ? { ...item, theme } : item))
+      setStorageError('')
+      return { ok: true }
+    } catch (error) {
+      setStorageError(`No se pudo cambiar el color: ${error.message}`)
+      return { ok: false, error: error.message }
     }
-    commitNews((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, theme } : item
-      )
-    )
-    return { ok: true }
-  }, [commitNews, news])
+  }, [admin, news])
 
   const importLocalNews = useCallback(async () => {
     if (!supabase) return { ok: false, error: 'Supabase no está configurado.' }
+    if (!admin) return { ok: false, error: 'Inicia sesión con una cuenta docente aprobada para importar.' }
     try {
       const raw = localStorage.getItem(NEWS_KEY)
       if (!raw) return { ok: true, count: 0 }
@@ -573,16 +559,23 @@ export default function useNews() {
       setStorageError(message)
       return { ok: false, error: message }
     }
-  }, [refreshSharedNews])
+  }, [admin, refreshSharedNews])
 
   return {
     news,
     admin,
+    superadmin,
     cloudEnabled: supabaseConfigured,
     loadingNews,
     sessionExp,
-    lockUntil,
     storageError,
+    accountError,
+    accessRequests,
+    accessUsers,
+    accessRequestsLoading,
+    loadAccessRequests,
+    requestTeacherAccess,
+    reviewAccessRequest,
     login,
     logout,
     add,

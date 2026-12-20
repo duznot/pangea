@@ -10,9 +10,6 @@ import {
   MAX_CONTENT_LENGTH,
   MAX_IMAGES_PER_POST,
   MAX_TITLE_LENGTH,
-  createPasswordHashEntry,
-  evaluatePasswordStrength,
-  formatRemainingSeconds,
   processImageFile,
   sanitizeImageUrl,
 } from '../utils/security'
@@ -209,111 +206,6 @@ function ImageCarousel({
   )
 }
 
-function PasswordHashHelper() {
-  const [open, setOpen] = useState(false)
-  const [nextPw, setNextPw] = useState('')
-  const [showPw, setShowPw] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [generated, setGenerated] = useState(null)
-  const [copied, setCopied] = useState(false)
-
-  const strength = useMemo(() => evaluatePasswordStrength(nextPw), [nextPw])
-
-  const generate = async (e) => {
-    e.preventDefault()
-    if (nextPw.length < 10) return
-    setBusy(true)
-    setCopied(false)
-    try {
-      const entry = await createPasswordHashEntry(nextPw)
-      setGenerated(entry)
-      setNextPw('')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const copyEnv = async () => {
-    if (!generated) return
-    const text = `VITE_PANGEA_AUTH_SALT=${generated.salt}\nVITE_PANGEA_AUTH_HASH=${generated.hash}\nVITE_PANGEA_AUTH_ITERATIONS=${generated.iterations}`
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-    } catch {
-      setCopied(false)
-    }
-  }
-
-  return (
-    <div className="pw-helper">
-      <button
-        type="button"
-        className="btn-ghost btn-sm"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-      >
-        {open ? 'Ocultar generador de hash' : 'Cambiar contraseña docente (generar hash)'}
-      </button>
-
-      {open && (
-        <div className="pw-helper-body">
-          <p className="helper-note">
-            La página nunca almacena la contraseña en texto plano. Genera un hash seguro{' '}
-            <strong>PBKDF2-SHA256</strong> y reemplaza los valores en{' '}
-            <code>src/config/auth.js</code> o en tu archivo <code>.env</code> al publicar.
-          </p>
-          <form onSubmit={generate} className="pw-gen-form">
-            <div className="pw-input-wrap">
-              <input
-                type={showPw ? 'text' : 'password'}
-                placeholder="Nueva contraseña (mínimo 10 caracteres)"
-                value={nextPw}
-                onChange={(e) => setNextPw(e.target.value)}
-                autoComplete="new-password"
-                minLength={10}
-                required
-              />
-              <button
-                type="button"
-                className="pw-eye"
-                onClick={() => setShowPw((v) => !v)}
-                aria-label={showPw ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-              >
-                {showPw ? 'Ocultar' : 'Ver'}
-              </button>
-            </div>
-            {nextPw && (
-              <div className={`strength strength-${strength.score}`}>
-                <div className="strength-bar">
-                  <span style={{ width: `${(strength.score / 5) * 100}%` }} />
-                </div>
-                <small>
-                  Seguridad: <strong>{strength.label}</strong> (usa mayúsculas, minúsculas, números
-                  y símbolos)
-                </small>
-              </div>
-            )}
-            <button type="submit" className="btn-secondary btn-sm" disabled={busy || nextPw.length < 10}>
-              {busy ? 'Generando...' : 'Generar hash seguro'}
-            </button>
-          </form>
-
-          {generated && (
-            <div className="hash-result">
-              <pre>{`VITE_PANGEA_AUTH_SALT=${generated.salt}
-VITE_PANGEA_AUTH_HASH=${generated.hash}
-VITE_PANGEA_AUTH_ITERATIONS=${generated.iterations}`}</pre>
-              <button type="button" className="btn-primary btn-sm" onClick={copyEnv}>
-                {copied ? 'Copiado al portapapeles' : 'Copiar configuración .env'}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-
 export default function NewsSection({ N, showLogin, setShowLogin }) {
   const [email, setEmail] = useState('')
   const [pw, setPw] = useState('')
@@ -329,6 +221,14 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
   const [urlInput, setUrlInput] = useState('')
   const [formError, setFormError] = useState('')
   const [formNotice, setFormNotice] = useState('')
+  const [showAccessRequest, setShowAccessRequest] = useState(false)
+  const [requestSubmitting, setRequestSubmitting] = useState(false)
+  const [requestError, setRequestError] = useState('')
+  const [requestNotice, setRequestNotice] = useState('')
+  const [captchaNonce, setCaptchaNonce] = useState(0)
+  const [reviewingRequestId, setReviewingRequestId] = useState('')
+  const [reviewNotice, setReviewNotice] = useState('')
+  const [reviewError, setReviewError] = useState('')
   const [imgBusy, setImgBusy] = useState(false)
   const [dragActive, setDragActive] = useState(false)
 
@@ -338,18 +238,15 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
 
   const fileInputRef = useRef(null)
   const formRef = useRef(null)
-
-  const lockedMs = Math.max(0, (N.lockUntil || 0) - now)
-  const isLocked = lockedMs > 0
+  const altchaChallengeUrl = `${import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/$/, '')}/functions/v1/teacher-access-request?mode=challenge`
 
   // Tick del temporizador cuando el acceso está bloqueado o hay sesión docente activa.
   useEffect(() => {
-    const hasLock = N.lockUntil && N.lockUntil > Date.now()
-    if (!hasLock && !N.admin) return
-    const intervalMs = hasLock ? 1000 : 30_000
+    if (!N.admin) return
+    const intervalMs = 30_000
     const id = setInterval(() => setNow(Date.now()), intervalMs)
     return () => clearInterval(id)
-  }, [N.lockUntil, N.admin])
+  }, [N.admin])
 
   // Cerrar modal de lectura con Escape.
   useEffect(() => {
@@ -360,6 +257,17 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [selectedNews])
+
+  useEffect(() => {
+    if (N.superadmin) N.loadAccessRequests()
+  }, [N.superadmin, N.loadAccessRequests])
+
+  useEffect(() => {
+    if (!showAccessRequest || !N.cloudEnabled) return
+    Promise.all([import('altcha'), import('altcha/i18n/es-419')]).catch((error) => {
+      setRequestError(`No se pudo cargar el CAPTCHA: ${error.message}`)
+    })
+  }, [showAccessRequest, N.cloudEnabled])
 
   const categoriesInUse = useMemo(() => {
     const set = new Set(N.news.map((item) => item.cat).filter(Boolean))
@@ -373,7 +281,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
 
   const handleLogin = async (e) => {
     e.preventDefault()
-    if (isLocked || checking) return
+    if (checking) return
     setChecking(true)
     setAuthError('')
     const res = await N.login(email, pw)
@@ -381,22 +289,57 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
     if (res.ok) {
       setPw('')
       setShowLogin(false)
+      setShowAccessRequest(false)
       setAuthError('')
-    } else if (res.lockedUntil) {
-      setNow(Date.now())
-      setPw('')
-      setAuthError('Demasiados intentos fallidos. Acceso bloqueado temporalmente.')
     } else if (res.error) {
       setAuthError(res.error)
-    } else {
-      setAuthError(
-        `Contraseña incorrecta. ${
-          res.remaining === 1
-            ? 'Te queda 1 intento antes del bloqueo.'
-            : `Te quedan ${res.remaining} intentos antes del bloqueo.`
-        }`
-      )
     }
+  }
+
+  const handleAccessRequest = async (e) => {
+    e.preventDefault()
+    setRequestError('')
+    setRequestNotice('')
+    setRequestSubmitting(true)
+    const form = e.currentTarget
+    const formData = new FormData(form)
+    const altcha = formData.get('altcha')
+    if (typeof altcha !== 'string' || !altcha) {
+      setRequestSubmitting(false)
+      setRequestError('Completa el CAPTCHA antes de enviar la solicitud.')
+      return
+    }
+
+    const result = await N.requestTeacherAccess({
+      fullName: String(formData.get('fullName') || ''),
+      email: String(formData.get('email') || ''),
+      altcha,
+    })
+    setRequestSubmitting(false)
+    setCaptchaNonce((nonce) => nonce + 1)
+    if (!result.ok) {
+      setRequestError(result.error)
+      return
+    }
+    form.reset()
+    setRequestNotice('Solicitud enviada. Si se aprueba, recibirás una invitación para crear tu contraseña.')
+  }
+
+  const handleAccessReview = async (id, action) => {
+    setReviewingRequestId(id)
+    setReviewError('')
+    setReviewNotice('')
+    const result = await N.reviewAccessRequest(id, action)
+    setReviewingRequestId('')
+    if (!result.ok) {
+      setReviewError(`No se pudo revisar la solicitud: ${result.error}`)
+      return
+    }
+    setReviewNotice(
+      action === 'approve'
+        ? 'Solicitud aprobada; se envió la invitación por correo.'
+        : 'Solicitud rechazada.'
+    )
   }
 
   const handleFiles = async (fileList) => {
@@ -568,50 +511,56 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
           {N.storageError}
         </p>
       )}
+      {N.accountError && (
+        <p className="alert-box" role="alert">
+          {N.accountError}
+        </p>
+      )}
       {N.cloudEnabled && N.loadingNews && (
         <p className="panel-hint" role="status">
           Cargando publicaciones compartidas…
         </p>
       )}
 
-      {!N.admin && showLogin && (
+      {!N.admin && showLogin && !N.cloudEnabled && (
+        <p className="alert-box" role="alert">
+          Supabase no está configurado. No se pueden iniciar sesiones ni publicar noticias.
+        </p>
+      )}
+      {!N.admin && showLogin && N.cloudEnabled && (
         <form className="auth-panel" onSubmit={handleLogin} autoComplete="off">
           <div className="panel-head">
             <div>
               <h3>Acceso exclusivo docente</h3>
               <p>
-                {N.cloudEnabled
-                  ? 'Inicia sesión con la cuenta docente de Supabase para publicar y administrar noticias. Si aún no tienes una, créala en Supabase → Authentication → Users.'
-                  : 'Solo la persona con la contraseña verificada puede publicar, editar o eliminar noticias.'}
+                Inicia sesión con una cuenta docente aprobada. Si todavía no tienes una, solicita
+                acceso y el superusuario revisará tu solicitud.
               </p>
             </div>
-            <span className="sec-badge">{N.cloudEnabled ? 'Supabase Auth' : 'PBKDF2-SHA256'}</span>
+            <span className="sec-badge">Supabase Auth</span>
           </div>
 
           <div className="auth-row">
-            {N.cloudEnabled && (
-              <input
-                type="email"
-                autoFocus
-                required
-                disabled={checking}
-                placeholder="Correo de la cuenta docente"
-                className="auth-email-input"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoComplete="username"
-              />
-            )}
+            <input
+              type="email"
+              autoFocus
+              required
+              disabled={checking}
+              placeholder="Correo de la cuenta docente"
+              className="auth-email-input"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              autoComplete="username"
+            />
             <div className="pw-input-wrap">
               <input
                 type={showPw ? 'text' : 'password'}
-                autoFocus={!N.cloudEnabled}
+                autoComplete="current-password"
                 required
-                disabled={(!N.cloudEnabled && isLocked) || checking}
-                placeholder={N.cloudEnabled ? 'Contraseña de Supabase' : 'Contraseña docente'}
+                disabled={checking}
+                placeholder="Contraseña de Supabase"
                 value={pw}
                 onChange={(e) => setPw(e.target.value)}
-                autoComplete="current-password"
               />
               <button
                 type="button"
@@ -625,24 +574,166 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
             <button
               type="submit"
               className="btn-primary"
-              disabled={(!N.cloudEnabled && isLocked) || checking}
+              disabled={checking}
             >
               {checking ? 'Verificando...' : 'Entrar'}
             </button>
           </div>
 
-          {!N.cloudEnabled && isLocked && (
-            <p className="alert-box" role="alert">
-              Acceso bloqueado temporalmente por seguridad. Intenta nuevamente en{' '}
-              <strong>{formatRemainingSeconds(lockedMs)}</strong>.
-            </p>
-          )}
-          {!isLocked && authError && (
+          {authError && (
             <p className="alert-box" role="alert">
               {authError}
             </p>
           )}
+          <button
+            type="button"
+            className="btn-link"
+            onClick={() => {
+              setShowAccessRequest((open) => !open)
+              setRequestError('')
+              setRequestNotice('')
+            }}
+          >
+            {showAccessRequest ? 'Cerrar solicitud de acceso' : 'Solicitar acceso docente'}
+          </button>
         </form>
+      )}
+
+      {!N.admin && showLogin && N.cloudEnabled && showAccessRequest && (
+        <form className="auth-panel" onSubmit={handleAccessRequest}>
+          <div className="panel-head">
+            <div>
+              <h3>Solicitar acceso docente</h3>
+              <p>
+                La cuenta no se activa al enviar la solicitud. El superusuario la revisará y, si la
+                aprueba, recibirás una invitación para crear tu contraseña.
+              </p>
+            </div>
+            <span className="sec-badge">ALTCHA</span>
+          </div>
+
+          <label className="field">
+            <span>Nombre del profesor</span>
+            <input
+              name="fullName"
+              type="text"
+              autoComplete="name"
+              maxLength={120}
+              minLength={2}
+              required
+              placeholder="Nombre completo"
+            />
+          </label>
+          <label className="field">
+            <span>Correo electrónico</span>
+            <input
+              name="email"
+              type="email"
+              autoComplete="email"
+              maxLength={254}
+              required
+              placeholder="profesor@universidad.edu.co"
+            />
+          </label>
+          <altcha-widget
+            key={captchaNonce}
+            challenge={`${altchaChallengeUrl}&v=${captchaNonce}`}
+            language="es-419"
+            name="altcha"
+            type="checkbox"
+            auto="off"
+            workers="2"
+          />
+          {requestError && (
+            <p className="alert-box" role="alert">
+              {requestError}
+            </p>
+          )}
+          {requestNotice && <p className="notice-box" role="status">{requestNotice}</p>}
+          <button type="submit" className="btn-primary" disabled={requestSubmitting}>
+            {requestSubmitting ? 'Enviando solicitud...' : 'Enviar solicitud'}
+          </button>
+        </form>
+      )}
+
+      {N.superadmin && (
+        <section className="composer-panel access-requests-panel">
+          <div className="panel-head">
+            <div>
+              <h3>Solicitudes de acceso docente</h3>
+              <p>Aprueba una solicitud para enviar una invitación, o recházala.</p>
+            </div>
+            <button
+              type="button"
+              className="btn-ghost btn-sm"
+              onClick={N.loadAccessRequests}
+              disabled={N.accessRequestsLoading}
+            >
+              {N.accessRequestsLoading ? 'Actualizando...' : 'Actualizar lista'}
+            </button>
+          </div>
+          {reviewError && <p className="alert-box" role="alert">{reviewError}</p>}
+          {reviewNotice && <p className="notice-box" role="status">{reviewNotice}</p>}
+          {N.accessRequestsLoading ? (
+            <p className="panel-hint">Cargando solicitudes...</p>
+          ) : N.accessRequests.length === 0 ? (
+            <p className="panel-hint">No hay solicitudes pendientes.</p>
+          ) : (
+            <div className="access-request-list">
+              {N.accessRequests.map((request) => (
+                <article className="access-request-item" key={request.id}>
+                  <div>
+                    <strong>{request.full_name}</strong>
+                    <p>{request.email}</p>
+                    <small>
+                      Solicitado el {new Date(request.requested_at).toLocaleString('es-CO')}
+                    </small>
+                  </div>
+                  <div className="form-actions">
+                    <button
+                      type="button"
+                      className="btn-primary btn-sm"
+                      onClick={() => handleAccessReview(request.id, 'approve')}
+                      disabled={Boolean(reviewingRequestId)}
+                    >
+                      {reviewingRequestId === request.id ? 'Procesando...' : 'Aprobar e invitar'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-danger btn-sm"
+                      onClick={() => handleAccessReview(request.id, 'reject')}
+                      disabled={Boolean(reviewingRequestId)}
+                    >
+                      Rechazar
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+          <div className="access-users">
+            <h4>Usuarios aprobados</h4>
+            {N.accessRequestsLoading ? (
+              <p className="panel-hint">Cargando usuarios...</p>
+            ) : N.accessUsers.length === 0 ? (
+              <p className="panel-hint">Todavía no hay cuentas docentes aprobadas.</p>
+            ) : (
+              <div className="access-request-list">
+                {N.accessUsers.map((user) => (
+                  <article className="access-request-item" key={user.user_id}>
+                    <div>
+                      <strong>{user.full_name}</strong>
+                      <p>{user.email}</p>
+                    </div>
+                    <span className="sec-badge">
+                      {user.role === 'superadmin' ? 'Superusuario' : 'Docente'}
+                    </span>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
       )}
 
       {N.admin && (
@@ -883,8 +974,6 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
               )}
             </div>
           </form>
-
-          {!N.cloudEnabled && <PasswordHashHelper />}
         </div>
       )}
 

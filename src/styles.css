@@ -1051,6 +1051,43 @@ button:disabled {
   margin: 10px 0;
 }
 
+.access-request-list {
+  display: grid;
+  gap: 12px;
+}
+
+.access-users {
+  margin-top: 24px;
+}
+
+.access-users h4 {
+  margin-bottom: 12px;
+}
+
+.access-request-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.access-request-item p,
+.access-request-item small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+altcha-widget {
+  display: block;
+  margin: 12px 0;
+  --altcha-max-width: 100%;
+}
+
 /* Formulario de publicación */
 .composer-form {
   display: flex;
@@ -2302,7 +2339,8 @@ button:disabled {
   }
 
   .auth-row,
-  .url-row {
+  .url-row,
+  .access-request-item {
     flex-direction: column;
   }
 

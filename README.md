@@ -9,26 +9,32 @@ Sitio web del grupo de investigación en Geología y Geofísica **PANGEA** (Univ
 - `npm run build` — genera `/dist` listo para publicar
 - `npm run preview` — previsualiza el build de producción
 
-## Publicaciones compartidas con Supabase y Vercel
+## Publicaciones y acceso docente con Supabase
 
-Sin Supabase configurado, la aplicación queda en **modo local**: las noticias se guardan en el navegador y solo se ven en ese dispositivo. La interfaz muestra un aviso cuando está en ese modo.
+Las noticias se leen desde `public.news` y se actualizan en tiempo real. Crear, editar, borrar y subir imágenes requiere una sesión docente aprobada y se escribe directamente en Supabase; si Supabase no está configurado o la operación falla, la aplicación no guarda una copia local ni muestra un éxito falso.
 
 ### Configuración inicial
 
-1. Crea un proyecto en Supabase y abre **SQL Editor**.
-2. Ejecuta la migración [`20261220160000_create_shared_news.sql`](./supabase/migrations/20261220160000_create_shared_news.sql) en SQL Editor o aplícala mediante la integración de GitHub. Crea la tabla, el bucket de imágenes, las políticas RLS y las dos publicaciones iniciales.
-3. En **Authentication → Providers**, habilita Email y desactiva los registros públicos. En **Authentication → Users**, crea la cuenta docente autorizada.
-4. Copia la **Project URL** y la **anon/public key** de **Project Settings → API**. Nunca uses ni publiques la `service_role` key.
-5. En Vercel, abre **Project → Settings → Environment Variables** y agrega para Production y Preview:
+1. En Supabase → **SQL Editor**, ejecuta primero [`20261220160000_create_shared_news.sql`](./supabase/migrations/20261220160000_create_shared_news.sql) y después [`20261220170000_approved_teacher_access.sql`](./supabase/migrations/20261220170000_approved_teacher_access.sql). La segunda migración crea perfiles/roles, solicita acceso, protege las escrituras mediante RLS y reserva el perfil `superadmin` para la cuenta inicial.
+2. En **Authentication → Providers**, habilita Email. En **Authentication → Settings/Signups**, desactiva los registros públicos. Configura **URL Configuration → Site URL** y las URLs de redirección para el dominio donde se publicará la web.
+3. En **Authentication → Users**, usa **Invite user** para las dos cuentas iniciales. La migración asigna `duznot` como superusuario y Francisco Gamboa Ortega como docente usando los correos iniciales configurados en el SQL. Establece contraseñas nuevas desde las invitaciones; no reutilices las que se compartieron en el chat.
+4. Instala y autentica Supabase CLI, enlaza el proyecto y despliega las funciones:
+
+   ```sh
+   supabase link --project-ref fwpxeassjcqmjzaspllt
+   supabase functions deploy teacher-access-request
+   supabase functions deploy manage-teacher-requests
+   ```
+
+   `manage-teacher-requests` requiere JWT. Solo `teacher-access-request` permite llamadas públicas, para entregar y validar el reto ALTCHA.
+5. En Supabase → **Edge Functions → Secrets**, configura `ALTCHA_HMAC_SECRET` con un valor aleatorio privado de al menos 32 bytes. Las funciones leen la clave administrativa desde las variables secretas inyectadas por Supabase; nunca la copies a Vercel, al navegador ni a una variable `VITE_`.
+6. En Vercel → **Settings → Environment Variables**, agrega para Production y Preview:
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
-6. Vuelve a desplegar el proyecto. Para desarrollo local, copia `.env.example` como `.env.local` y completa los mismos dos valores.
-7. En la web desplegada, inicia sesión en **Acceso docente** con el correo y la contraseña de Supabase. Si hay publicaciones antiguas guardadas en este navegador, usa **Importar noticias de este equipo** una vez.
 
-Las noticias se leen públicamente desde Supabase y se actualizan en tiempo real; solo usuarios autenticados pueden crear, editar o eliminar publicaciones y subir imágenes. Mantén los registros de usuario desactivados y crea únicamente las cuentas docentes autorizadas.
+   Vuelve a desplegar el sitio. Para desarrollo local, copia `.env.example` a `.env.local` y configura los mismos valores públicos.
+7. El profesor usa **Acceso docente → Solicitar acceso docente**, escribe nombre y correo y completa ALTCHA. La solicitud queda pendiente sin contraseña. El superusuario la aprueba o rechaza; al aprobar, Supabase envía una invitación para que el profesor cree su propia contraseña.
 
-Las imágenes subidas se validan, re-codifican y comprimen en el navegador antes de guardarse en Storage. Las URLs externas siguen aceptando solo `https://`.
+La tabla de solicitudes no es legible ni modificable desde el navegador. Los usuarios no aprobados tienen rol `pending` y las políticas RLS bloquean sus escrituras incluso si pueden iniciar sesión. Mantén desactivados los registros públicos.
 
-### Modo local
-
-Si no hay variables de Supabase, el sitio conserva el modo local para desarrollo y muestra un aviso. En este modo el acceso docente anterior usa el hash PBKDF2 configurado en `src/config/auth.js`; no es compartido ni debe usarse como sustituto de la autenticación de Supabase en producción.
+Las imágenes se validan, re-codifican y comprimen en el navegador antes de guardarse en Storage. Las URLs externas siguen aceptando solo `https://`. Las publicaciones locales antiguas se pueden importar desde el botón **Importar noticias de este equipo**, después de iniciar sesión con una cuenta aprobada.
