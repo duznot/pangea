@@ -32,7 +32,7 @@ Las noticias se leen desde `public.news` y se actualizan en tiempo real. Crear, 
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
 
-   Vuelve a desplegar el sitio. Para desarrollo local, copia `.env.example` a `.env.local` y configura los mismos valores públicos.
+   El proyecto también acepta `NEXT_PUBLIC_SUPABASE_URL` junto con `SUPABASE_ANON_KEY` o `SUPABASE_PUBLISHABLE_KEY`, para instalaciones que ya usan esos nombres. Solo usa claves públicas (`anon` o `publishable`); nunca pongas una clave `secret` o `service_role` en Vercel para el frontend. Vuelve a desplegar el sitio después de cambiar las variables. Para desarrollo local, copia `.env.example` a `.env.local` y configura los mismos valores públicos.
 7. El profesor usa **Acceso docente → Solicitar acceso docente**, escribe nombre y correo y completa ALTCHA. La solicitud queda pendiente sin contraseña. El superusuario la aprueba o rechaza; al aprobar, Supabase envía una invitación para que el profesor cree su propia contraseña.
 
 La tabla de solicitudes no es legible ni modificable desde el navegador. Los usuarios no aprobados tienen rol `pending` y las políticas RLS bloquean sus escrituras incluso si pueden iniciar sesión. Mantén desactivados los registros públicos.

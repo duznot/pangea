@@ -201,7 +201,9 @@ export default function useNews() {
 
   useEffect(() => {
     if (!supabase) {
-      console.error('[PANGEA] Supabase no está configurado; se bloquean el inicio de sesión y las publicaciones.')
+      console.error(
+        '[PANGEA] Supabase no está configurado; revisa las variables públicas VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY en el entorno de compilación.'
+      )
       return undefined
     }
 

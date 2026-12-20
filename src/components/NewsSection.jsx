@@ -13,6 +13,7 @@ import {
   processImageFile,
   sanitizeImageUrl,
 } from '../utils/security'
+import { supabaseUrl } from '../config/supabase'
 
 const EMPTY_FORM = {
   t: '',
@@ -238,7 +239,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
 
   const fileInputRef = useRef(null)
   const formRef = useRef(null)
-  const altchaChallengeUrl = `${import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/$/, '')}/functions/v1/teacher-access-request?mode=challenge`
+  const altchaChallengeUrl = `${supabaseUrl.replace(/\/$/, '')}/functions/v1/teacher-access-request?mode=challenge`
 
   // Tick del temporizador cuando el acceso está bloqueado o hay sesión docente activa.
   useEffect(() => {
@@ -524,7 +525,8 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
 
       {!N.admin && showLogin && !N.cloudEnabled && (
         <p className="alert-box" role="alert">
-          Supabase no está configurado. No se pueden iniciar sesiones ni publicar noticias.
+          Faltan las variables públicas de Supabase en la configuración de Vercel o en .env.local.
+          Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY y vuelve a desplegar.
         </p>
       )}
       {!N.admin && showLogin && N.cloudEnabled && (
