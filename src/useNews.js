@@ -34,9 +34,16 @@ function normalizeImages(images, legacyImage, legacyAlt) {
   return candidates.slice(0, MAX_IMAGES_PER_POST).reduce((valid, image) => {
     const src = sanitizeImageUrl(typeof image === 'string' ? image : image?.src)
     if (src) {
+      const position = typeof image === 'object' ? image?.position : null
+      const normalizeCoordinate = (value) =>
+        Number.isFinite(value) ? Math.round(Math.max(0, Math.min(100, value))) : 50
       valid.push({
         src,
         alt: sanitizeText(typeof image === 'object' ? image?.alt || '' : '', MAX_CAPTION_LENGTH),
+        position: {
+          x: normalizeCoordinate(position?.x),
+          y: normalizeCoordinate(position?.y),
+        },
       })
     }
     return valid

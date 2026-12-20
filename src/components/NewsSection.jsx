@@ -25,16 +25,136 @@ const EMPTY_FORM = {
   themeMode: 'random', // 'random' | themeId
 }
 
-function MediaFrame({ src, alt, className = '', loading }) {
+function MediaFrame({
+  src,
+  alt,
+  className = '',
+  loading,
+  fit = 'contain',
+  position = { x: 50, y: 50 },
+}) {
+  const objectPosition = `${position.x}% ${position.y}%`
   return (
     <div className={`media-frame ${className}`}>
       <img src={src} alt="" aria-hidden="true" className="media-bg" loading={loading} />
-      <img src={src} alt={alt} className="media-fg" loading={loading} />
+      <img
+        src={src}
+        alt={alt}
+        className="media-fg"
+        loading={loading}
+        style={{ objectFit: fit, objectPosition }}
+      />
     </div>
   )
 }
 
-function ImageCarousel({ images, frameClassName, onImageClick, showCaption = false }) {
+function ImageCropEditor({ image, onPositionChange }) {
+  const imageRef = useRef(null)
+  const dragRef = useRef(null)
+  const position = image.position || { x: 50, y: 50 }
+
+  const startDrag = (event) => {
+    const source = imageRef.current
+    const viewport = event.currentTarget.getBoundingClientRect()
+    if (!source?.naturalWidth || !source?.naturalHeight) return
+
+    const scale = Math.max(
+      viewport.width / source.naturalWidth,
+      viewport.height / source.naturalHeight
+    )
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      positionX: position.x,
+      positionY: position.y,
+      overflowX: Math.max(0, source.naturalWidth * scale - viewport.width),
+      overflowY: Math.max(0, source.naturalHeight * scale - viewport.height),
+    }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  const moveImage = (event) => {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    const clamp = (value) => Math.round(Math.max(0, Math.min(100, value)))
+    onPositionChange({
+      x: drag.overflowX
+        ? clamp(drag.positionX - ((event.clientX - drag.startX) / drag.overflowX) * 100)
+        : drag.positionX,
+      y: drag.overflowY
+        ? clamp(drag.positionY - ((event.clientY - drag.startY) / drag.overflowY) * 100)
+        : drag.positionY,
+    })
+  }
+
+  return (
+    <details className="crop-settings">
+      <summary>Elegir parte visible</summary>
+      <p className="crop-help">Arrastra la imagen para ajustar el recorte que aparecerá en la tarjeta.</p>
+      <div
+        className="crop-viewport"
+        onPointerDown={startDrag}
+        onPointerMove={moveImage}
+        onPointerUp={() => {
+          dragRef.current = null
+        }}
+        onPointerCancel={() => {
+          dragRef.current = null
+        }}
+      >
+        <img
+          ref={imageRef}
+          src={image.src}
+          alt={`Vista previa del recorte de ${image.alt || 'la imagen'}`}
+          draggable="false"
+          style={{ objectPosition: `${position.x}% ${position.y}%` }}
+        />
+      </div>
+      <div className="crop-controls">
+        <label>
+          Horizontal
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={position.x}
+            onChange={(event) =>
+              onPositionChange({ ...position, x: Number(event.target.value) })
+            }
+          />
+        </label>
+        <label>
+          Vertical
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={position.y}
+            onChange={(event) =>
+              onPositionChange({ ...position, y: Number(event.target.value) })
+            }
+          />
+        </label>
+      </div>
+      <button
+        type="button"
+        className="btn-ghost btn-sm"
+        onClick={() => onPositionChange({ x: 50, y: 50 })}
+      >
+        Centrar encuadre
+      </button>
+    </details>
+  )
+}
+
+function ImageCarousel({
+  images,
+  frameClassName,
+  onImageClick,
+  showCaption = false,
+  fit = 'contain',
+}) {
   const [activeIndex, setActiveIndex] = useState(0)
   const imageKey = images.map((image) => image.src).join('|')
   const activeImage = images[activeIndex]
@@ -62,6 +182,8 @@ function ImageCarousel({ images, frameClassName, onImageClick, showCaption = fal
       alt={activeImage.alt || 'Imagen de la noticia'}
       className={frameClassName}
       loading="lazy"
+      fit={fit}
+      position={activeImage.position}
     />
   )
 
@@ -305,6 +427,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
         files.map(async (file) => ({
           src: await processImageFile(file),
           alt: file.name.replace(/\.[^.]+$/, '').slice(0, MAX_CAPTION_LENGTH),
+          position: { x: 50, y: 50 },
         }))
       )
       setForm((prev) => ({ ...prev, images: [...prev.images, ...processedImages] }))
@@ -327,7 +450,10 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
       setFormError(`Puedes añadir hasta ${MAX_IMAGES_PER_POST} imágenes por publicación.`)
       return
     }
-    setForm((prev) => ({ ...prev, images: [...prev.images, { src: clean, alt: '' }] }))
+    setForm((prev) => ({
+      ...prev,
+      images: [...prev.images, { src: clean, alt: '', position: { x: 50, y: 50 } }],
+    }))
     setUrlInput('')
   }
 
@@ -571,11 +697,19 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
                   <div className="image-preview-list">
                     {form.images.map((image, index) => (
                       <div className="img-preview-box" key={`${image.src}-${index}`}>
-                        <MediaFrame
-                          src={image.src}
-                          alt={image.alt || `Vista previa de imagen ${index + 1}`}
-                          className="media-preview"
-                        />
+                        <div
+                          className="crop-viewport crop-thumbnail"
+                          aria-label={`Vista previa del recorte de imagen ${index + 1}`}
+                        >
+                          <img
+                            src={image.src}
+                            alt={image.alt || `Vista previa de imagen ${index + 1}`}
+                            draggable="false"
+                            style={{
+                              objectPosition: `${image.position?.x ?? 50}% ${image.position?.y ?? 50}%`,
+                            }}
+                          />
+                        </div>
                         <div className="img-preview-actions">
                           <label>
                             <span>Descripción de la imagen {index + 1}</span>
@@ -594,6 +728,17 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
                               }
                             />
                           </label>
+                          <ImageCropEditor
+                            image={image}
+                            onPositionChange={(position) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                images: prev.images.map((entry, entryIndex) =>
+                                  entryIndex === index ? { ...entry, position } : entry
+                                ),
+                              }))
+                            }
+                          />
                           <button
                             type="button"
                             className="btn-danger btn-sm"
@@ -729,6 +874,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
                     images={images}
                     frameClassName="media-card"
                     onImageClick={() => setSelectedNews(item)}
+                    fit="cover"
                   />
                 )}
 
