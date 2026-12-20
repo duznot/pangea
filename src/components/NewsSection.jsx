@@ -295,8 +295,6 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [passwordSaving, setPasswordSaving] = useState(false)
-  const [resetSubmitting, setResetSubmitting] = useState(false)
-  const [resetNotice, setResetNotice] = useState('')
   const [passwordNotice, setPasswordNotice] = useState('')
   const [authError, setAuthError] = useState('')
   const [checking, setChecking] = useState(false)
@@ -370,7 +368,6 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
     if (checking) return
     setChecking(true)
     setAuthError('')
-    setResetNotice('')
     const res = await N.login(email, pw)
     setChecking(false)
     if (res.ok) {
@@ -381,21 +378,6 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
     } else if (res.error) {
       setAuthError(res.error)
     }
-  }
-
-  const handlePasswordReset = async () => {
-    setResetSubmitting(true)
-    setAuthError('')
-    setResetNotice('')
-    const result = await N.requestPasswordReset(email)
-    setResetSubmitting(false)
-    if (!result.ok) {
-      setAuthError(result.error)
-      return
-    }
-    setResetNotice(
-      'Si el correo corresponde a una cuenta, recibirás un enlace para establecer una contraseña nueva.'
-    )
   }
 
   const handlePasswordSetup = async (e) => {
@@ -431,15 +413,28 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
     setRequestSubmitting(true)
     const form = e.currentTarget
     const formData = new FormData(form)
+    const password = String(formData.get('password') || '')
+    const passwordConfirmation = String(formData.get('passwordConfirmation') || '')
     if (!turnstileToken) {
       setRequestSubmitting(false)
       setRequestError('Completa Turnstile antes de enviar la solicitud.')
+      return
+    }
+    if (password.length < 12 || password.length > 128) {
+      setRequestSubmitting(false)
+      setRequestError('La contraseña debe tener entre 12 y 128 caracteres.')
+      return
+    }
+    if (password !== passwordConfirmation) {
+      setRequestSubmitting(false)
+      setRequestError('Las contraseñas no coinciden.')
       return
     }
 
     const result = await N.requestTeacherAccess({
       fullName: String(formData.get('fullName') || ''),
       email: String(formData.get('email') || ''),
+      password,
       turnstileToken,
     })
     setRequestSubmitting(false)
@@ -450,7 +445,9 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
       return
     }
     form.reset()
-    setRequestNotice('Solicitud enviada. Si se aprueba, recibirás una invitación para crear tu contraseña.')
+    setRequestNotice(
+      'Solicitud enviada. El superusuario revisará tu cuenta; si la aprueba, podrás iniciar sesión con la contraseña que acabas de elegir.'
+    )
   }
 
   const handleAccessReview = async (id, action) => {
@@ -465,7 +462,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
     }
     setReviewNotice(
       action === 'approve'
-        ? 'Solicitud aprobada; se envió la invitación por correo.'
+        ? 'Solicitud aprobada. El docente ya puede iniciar sesión con la contraseña que eligió.'
         : 'Solicitud rechazada.'
     )
   }
@@ -764,23 +761,12 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
               {authError}
             </p>
           )}
-          {resetNotice && (
-            <p className="notice-box" role="status">
-              {resetNotice}
-            </p>
-          )}
+          <p className="panel-hint">
+            ¿Olvidaste tu contraseña? Contacta al superusuario para restablecerla; el sistema no envía correos.
+          </p>
           <button
             type="button"
             className="btn-link"
-            onClick={handlePasswordReset}
-            disabled={resetSubmitting}
-          >
-            {resetSubmitting ? 'Solicitando enlace...' : 'Olvidé mi contraseña'}
-          </button>
-          <button
-            type="button"
-            className="btn-link"
-            disabled={resetSubmitting}
             onClick={() => {
               setShowAccessRequest((open) => !open)
               setRequestError('')
@@ -798,8 +784,8 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
             <div>
               <h3>Solicitar acceso docente</h3>
               <p>
-                La cuenta no se activa al enviar la solicitud. El superusuario la revisará y, si la
-                aprueba, recibirás una invitación para crear tu contraseña.
+                Elige tu contraseña al registrarte. La cuenta quedará pendiente hasta que el
+                superusuario revise y apruebe tu solicitud; no se enviarán correos.
               </p>
             </div>
             <span className="sec-badge">Cloudflare Turnstile</span>
@@ -828,6 +814,30 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
               placeholder="profesor@universidad.edu.co"
             />
           </label>
+          <label className="field">
+            <span>Contraseña</span>
+            <input
+              name="password"
+              type="password"
+              autoComplete="new-password"
+              minLength={12}
+              maxLength={128}
+              required
+              placeholder="Mínimo 12 caracteres"
+            />
+          </label>
+          <label className="field">
+            <span>Confirmar contraseña</span>
+            <input
+              name="passwordConfirmation"
+              type="password"
+              autoComplete="new-password"
+              minLength={12}
+              maxLength={128}
+              required
+              placeholder="Repite la contraseña"
+            />
+          </label>
           <TurnstileWidget
             key={captchaNonce}
             onToken={setTurnstileToken}
@@ -849,7 +859,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
           <div className="panel-head">
             <div>
               <h3>Solicitudes de acceso docente</h3>
-              <p>Aprueba una solicitud para enviar una invitación, o recházala.</p>
+              <p>Aprueba las cuentas docentes que hayas verificado o rechaza las solicitudes.</p>
             </div>
             <button
               type="button"
@@ -884,7 +894,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
                       onClick={() => handleAccessReview(request.id, 'approve')}
                       disabled={Boolean(reviewingRequestId)}
                     >
-                      {reviewingRequestId === request.id ? 'Procesando...' : 'Aprobar e invitar'}
+                      {reviewingRequestId === request.id ? 'Procesando...' : 'Aprobar'}
                     </button>
                     <button
                       type="button"

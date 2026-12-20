@@ -57,10 +57,14 @@ Deno.serve(async (request) => {
 
     const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : ''
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+    const password = typeof body.password === 'string' ? body.password : ''
     const turnstileToken =
       typeof body.turnstileToken === 'string' ? body.turnstileToken : ''
     if (fullName.length < 2 || fullName.length > 120 || !isEmail(email)) {
       return jsonResponse({ error: 'Escribe un nombre y un correo válidos.' }, 400)
+    }
+    if (password.length < 12 || password.length > 128) {
+      return jsonResponse({ error: 'La contraseña debe tener entre 12 y 128 caracteres.' }, 400)
     }
     if (!turnstileToken || turnstileToken.length > 2_048) {
       return jsonResponse({ error: 'Completa Turnstile para enviar la solicitud.' }, 400)
@@ -107,6 +111,26 @@ Deno.serve(async (request) => {
     }
 
     const admin = createAdminClient()
+    const { data: bootstrapAccount, error: bootstrapError } = await admin
+      .from('bootstrap_accounts')
+      .select('email')
+      .eq('email', email)
+      .maybeSingle()
+    if (bootstrapError) throw bootstrapError
+    if (bootstrapAccount) {
+      return jsonResponse({ error: 'Ese correo está reservado para una cuenta inicial.' }, 409)
+    }
+
+    const { data: existingProfile, error: profileError } = await admin
+      .from('user_profiles')
+      .select('user_id')
+      .eq('email', email)
+      .maybeSingle()
+    if (profileError) throw profileError
+    if (existingProfile) {
+      return jsonResponse({ error: 'Ya existe una cuenta asociada a ese correo.' }, 409)
+    }
+
     const now = new Date().toISOString()
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
     const { data: recentRequests, error: rateError } = await admin
@@ -120,10 +144,38 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: 'Ya se alcanzó el límite diario de solicitudes para este correo.' }, 429)
     }
 
+    const { data: createdAccount, error: createError } = await admin.auth.admin.createUser({
+      email,
+      password,
+      email_confirm: true,
+      user_metadata: { full_name: fullName },
+    })
+    if (createError) {
+      if (createError.code === 'user_already_exists' || createError.code === 'email_exists') {
+        return jsonResponse({ error: 'Ya existe una cuenta asociada a ese correo.' }, 409)
+      }
+      throw createError
+    }
+    if (!createdAccount.user) {
+      return jsonResponse({ error: 'Supabase no devolvió la cuenta creada.' }, 502)
+    }
+
     const { error: insertError } = await admin.from('teacher_access_requests').insert({
+      user_id: createdAccount.user.id,
       full_name: fullName,
       email,
     })
+    if (insertError) {
+      const { error: cleanupError } = await admin.auth.admin.deleteUser(createdAccount.user.id)
+      if (cleanupError) {
+        console.error('[PANGEA] No se pudo revertir una cuenta sin solicitud docente.', {
+          code: cleanupError.code,
+        })
+        return jsonResponse({
+          error: 'No se completó el registro. Contacta al administrador antes de volver a intentarlo.',
+        }, 500)
+      }
+    }
     if (insertError?.code === '23505') {
       return jsonResponse({ error: 'Ya existe una solicitud pendiente para este correo.' }, 409)
     }

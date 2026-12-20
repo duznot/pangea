@@ -71,7 +71,7 @@ Deno.serve(async (request) => {
 
     const { data: accessRequest, error: requestError } = await admin
       .from('teacher_access_requests')
-      .select('id, full_name, email, status')
+      .select('id, user_id, full_name, email, status')
       .eq('id', requestId)
       .maybeSingle()
     if (requestError) throw requestError
@@ -81,7 +81,7 @@ Deno.serve(async (request) => {
 
     const now = new Date().toISOString()
     if (action === 'reject') {
-      const { error } = await admin
+      const { data: rejectedRequest, error } = await admin
         .from('teacher_access_requests')
         .update({
           status: 'rejected',
@@ -90,8 +90,30 @@ Deno.serve(async (request) => {
         })
         .eq('id', accessRequest.id)
         .eq('status', 'pending')
+        .select('id')
+        .maybeSingle()
       if (error) throw error
+      if (!rejectedRequest) {
+        return jsonResponse({ error: 'La solicitud ya fue atendida.' }, 409)
+      }
+      if (accessRequest.user_id) {
+        const { error: deleteError } = await admin.auth.admin.deleteUser(accessRequest.user_id)
+        if (deleteError) {
+          console.error('[PANGEA] No se pudo eliminar la cuenta docente rechazada.', {
+            code: deleteError.code,
+          })
+          return jsonResponse({
+            error: 'La solicitud fue rechazada, pero no se pudo eliminar su cuenta pendiente. Contacta al administrador.',
+          }, 500)
+        }
+      }
       return jsonResponse({ ok: true })
+    }
+
+    if (!accessRequest.user_id) {
+      return jsonResponse({
+        error: 'Esta solicitud antigua no tiene una cuenta asociada. Recházala y pide al docente que se registre de nuevo.',
+      }, 409)
     }
 
     const { data: bootstrapAccount, error: bootstrapError } = await admin
@@ -104,46 +126,33 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: 'Ese correo está reservado para una cuenta inicial.' }, 409)
     }
 
-    const { data: existingProfile, error: existingProfileError } = await admin
+    const { data: pendingProfile, error: pendingProfileError } = await admin
       .from('user_profiles')
-      .select('role')
-      .eq('email', accessRequest.email)
+      .select('user_id')
+      .eq('user_id', accessRequest.user_id)
+      .eq('role', 'pending')
       .maybeSingle()
-    if (existingProfileError) throw existingProfileError
-    if (existingProfile) {
-      return jsonResponse({ error: 'Ese correo ya tiene una cuenta en PANGEA.' }, 409)
+    if (pendingProfileError) throw pendingProfileError
+    if (!pendingProfile) {
+      return jsonResponse({ error: 'La cuenta pendiente no existe o ya fue aprobada.' }, 409)
     }
 
-    const { data: invitation, error: inviteError } = await admin.auth.admin.inviteUserByEmail(
-      accessRequest.email,
-      { data: { full_name: accessRequest.full_name } }
-    )
-    if (inviteError) {
-      return jsonResponse({ error: `No se pudo invitar el correo solicitado: ${inviteError.message}` }, 409)
-    }
-    if (!invitation.user) {
-      return jsonResponse({ error: 'Supabase no devolvió el usuario invitado.' }, 502)
-    }
-
-    const { error: roleError } = await admin.from('user_profiles').upsert({
-      user_id: invitation.user.id,
-      email: accessRequest.email,
-      full_name: accessRequest.full_name,
-      role: 'teacher',
-      approved_at: now,
-      approved_by: authData.user.id,
-    }, { onConflict: 'user_id' })
-    if (roleError) {
-      const { error: cleanupError } = await admin.auth.admin.deleteUser(invitation.user.id)
-      if (cleanupError) {
-        console.error('[PANGEA] No se pudo revertir una invitación con perfil inválido.', {
-          code: cleanupError.code,
-        })
-      }
-      throw roleError
+    const { data: approvedProfile, error: roleError } = await admin.from('user_profiles')
+      .update({
+        role: 'teacher',
+        approved_at: now,
+        approved_by: authData.user.id,
+      })
+      .eq('user_id', accessRequest.user_id)
+      .eq('role', 'pending')
+      .select('user_id')
+      .maybeSingle()
+    if (roleError) throw roleError
+    if (!approvedProfile) {
+      return jsonResponse({ error: 'La cuenta ya no está pendiente de aprobación.' }, 409)
     }
 
-    const { error: updateError } = await admin
+    const { data: updatedRequest, error: updateError } = await admin
       .from('teacher_access_requests')
       .update({
         status: 'approved',
@@ -152,23 +161,20 @@ Deno.serve(async (request) => {
       })
       .eq('id', accessRequest.id)
       .eq('status', 'pending')
-    if (updateError) {
-      const { error: cleanupError } = await admin.auth.admin.deleteUser(invitation.user.id)
-      if (cleanupError) {
-        console.error('[PANGEA] No se pudo revertir una invitación sin solicitud aprobada.', {
-          code: cleanupError.code,
+      .select('id')
+      .maybeSingle()
+    if (updateError || !updatedRequest) {
+      const { error: downgradeError } = await admin
+        .from('user_profiles')
+        .update({ role: 'pending', approved_at: null, approved_by: null })
+        .eq('user_id', accessRequest.user_id)
+      if (downgradeError) {
+        console.error('[PANGEA] No se pudo revertir la aprobación incompleta.', {
+          code: downgradeError.code,
         })
-        const { error: downgradeError } = await admin
-          .from('user_profiles')
-          .update({ role: 'pending', approved_at: null, approved_by: null })
-          .eq('user_id', invitation.user.id)
-        if (downgradeError) {
-          console.error('[PANGEA] No se pudo retirar el rol de una invitación incompleta.', {
-            code: downgradeError.code,
-          })
-        }
       }
-      throw updateError
+      if (updateError) throw updateError
+      return jsonResponse({ error: 'La solicitud ya fue atendida.' }, 409)
     }
 
     return jsonResponse({ ok: true })

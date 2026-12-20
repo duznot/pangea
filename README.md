@@ -15,9 +15,9 @@ Las noticias se leen desde `public.news` y se actualizan en tiempo real. Crear, 
 
 ### Configuración inicial
 
-1. En Supabase → **SQL Editor**, ejecuta en orden [`20261220160000_create_shared_news.sql`](./supabase/migrations/20261220160000_create_shared_news.sql), [`20261220170000_approved_teacher_access.sql`](./supabase/migrations/20261220170000_approved_teacher_access.sql) y [`20261220174900_drop_altcha_challenges.sql`](./supabase/migrations/20261220174900_drop_altcha_challenges.sql). La segunda migración crea perfiles/roles, solicitudes de acceso y políticas RLS; la tercera elimina la tabla de desafíos ALTCHA que ya no se usa.
-2. En **Authentication → Providers**, habilita Email. En **Authentication → Settings/Signups**, desactiva los registros públicos. Configura **URL Configuration → Site URL** y las URLs de redirección para el dominio donde se publicará la web. Para que lleguen invitaciones y restablecimientos, configura un proveedor SMTP propio en **Authentication → SMTP Settings** y verifica el remitente. Supabase envía enlaces seguros; nunca envía ni conoce la contraseña nueva.
-3. En **Authentication → Users**, usa **Invite user** para las dos cuentas iniciales. La migración asigna `duznot` como superusuario y Francisco Gamboa Ortega como docente usando los correos iniciales configurados en el SQL. Establece contraseñas nuevas desde las invitaciones; no reutilices las que se compartieron en el chat.
+1. En Supabase → **SQL Editor**, ejecuta en orden [`20261220160000_create_shared_news.sql`](./supabase/migrations/20261220160000_create_shared_news.sql), [`20261220170000_approved_teacher_access.sql`](./supabase/migrations/20261220170000_approved_teacher_access.sql), [`20261220174900_drop_altcha_challenges.sql`](./supabase/migrations/20261220174900_drop_altcha_challenges.sql) y [`20261220180000_teacher_self_signup_password.sql`](./supabase/migrations/20261220180000_teacher_self_signup_password.sql). Las migraciones crean perfiles/roles y las solicitudes de acceso, eliminan la tabla ALTCHA antigua y permiten asociar cada solicitud con su cuenta Auth.
+2. En **Authentication → Providers**, habilita Email y, en **Authentication → Settings/Signups**, desactiva los registros públicos. Configura **URL Configuration → Site URL** para el dominio donde se publicará la web. Este flujo no envía invitaciones ni correos de recuperación, así que no requiere SMTP.
+3. Después de aplicar las migraciones, ve a **Authentication → Users** y crea manualmente las dos cuentas iniciales con contraseñas nuevas. La migración asigna `duznot` como superusuario y Francisco Gamboa Ortega como docente según los correos iniciales configurados en el SQL. No reutilices contraseñas que se hayan compartido en el chat. **No guardes contraseñas personales como Edge Function Secrets**: esos secretos son credenciales técnicas y no sirven como contraseña de inicio de sesión.
 4. Instala y autentica Supabase CLI, enlaza el proyecto y despliega las funciones:
 
    ```sh
@@ -33,14 +33,14 @@ Las noticias se leen desde `public.news` y se actualizan en tiempo real. Crear, 
    - `VITE_SUPABASE_ANON_KEY`
 
    El proyecto también acepta `NEXT_PUBLIC_SUPABASE_URL` junto con `SUPABASE_ANON_KEY` o `SUPABASE_PUBLISHABLE_KEY`, para instalaciones que ya usan esos nombres. Solo usa claves públicas (`anon` o `publishable`); nunca pongas una clave `secret` o `service_role` en Vercel para el frontend. Vuelve a desplegar el sitio después de cambiar las variables. Para desarrollo local, copia `.env.example` a `.env.local` y configura los mismos valores públicos.
-7. El profesor usa **Acceso docente → Solicitar acceso docente**, escribe nombre y correo y completa Turnstile. La solicitud queda pendiente sin contraseña. El superusuario la aprueba o rechaza; al aprobar, Supabase envía una invitación. El enlace abre el sitio para que el profesor establezca su contraseña. El formulario de acceso también permite pedir un enlace de restablecimiento si la olvidó.
+7. El profesor usa **Acceso docente → Solicitar acceso docente**, escribe nombre, correo y una contraseña propia, confirma la contraseña y completa Turnstile. La cuenta se crea en Supabase Auth como confirmada pero con rol `pending`; la contraseña nunca se guarda en la tabla de solicitudes. El superusuario debe verificar la identidad del profesor por un medio externo antes de aprobar. Al aprobar, el profesor puede iniciar sesión con la contraseña elegida; al rechazar, se elimina la cuenta pendiente. No se envían correos. Si alguien olvida su contraseña, el superusuario debe restablecerla manualmente en **Authentication → Users**.
 
 La tabla de solicitudes no es legible ni modificable desde el navegador. Los usuarios no aprobados tienen rol `pending` y las políticas RLS bloquean sus escrituras incluso si pueden iniciar sesión. Mantén desactivados los registros públicos.
 
 ### Diagnóstico de acceso
 
 - Si `teacher-access-request` responde **404**, despliega la función al mismo proyecto de Supabase que usa la web. El código local no activa la función remota por sí solo.
-- Si el inicio de sesión responde **400**, confirma que la cuenta ya fue invitada/creada en **Authentication → Users** y usa la contraseña establecida desde la invitación o el restablecimiento. La aplicación no tiene contraseñas predeterminadas.
+- Si el inicio de sesión responde **400**, confirma que la cuenta ya fue creada en **Authentication → Users** y que se está usando la contraseña correcta. Una cuenta docente solo podrá publicar después de que el superusuario la apruebe.
 - Si la función responde **503** indicando que falta configurar el CAPTCHA, configura `TURNSTILE_SECRET` y `TURNSTILE_HOSTNAMES` en los secretos de Edge Functions.
 - Si Turnstile rechaza el token, confirma que el dominio está permitido en el widget y que `TURNSTILE_HOSTNAMES` coincide exactamente con el hostname de producción.
 

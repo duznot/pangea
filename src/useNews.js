@@ -324,23 +324,6 @@ export default function useNews() {
     }
   }, [loadProfile])
 
-  const requestPasswordReset = useCallback(async (email) => {
-    if (!supabase) return { ok: false, error: 'Supabase no está configurado.' }
-    if (typeof email !== 'string' || !email.trim()) {
-      return { ok: false, error: 'Escribe el correo de tu cuenta.' }
-    }
-
-    try {
-      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: `${window.location.origin}${window.location.pathname}`,
-      })
-      if (error) throw error
-      return { ok: true }
-    } catch (error) {
-      return { ok: false, error: error.message || 'No se pudo solicitar el restablecimiento.' }
-    }
-  }, [])
-
   const updatePassword = useCallback(async (password) => {
     if (!supabase) return { ok: false, error: 'Supabase no está configurado.' }
     if (typeof password !== 'string' || password.length < 12) {
@@ -358,11 +341,16 @@ export default function useNews() {
 
   const clearPasswordRecovery = useCallback(() => setPasswordRecovery(false), [])
 
-  const requestTeacherAccess = useCallback(async ({ fullName, email, turnstileToken }) => {
+  const requestTeacherAccess = useCallback(async ({
+    fullName,
+    email,
+    password,
+    turnstileToken,
+  }) => {
     if (!supabase) return { ok: false, error: 'Supabase no está configurado.' }
     try {
       const { data, error } = await supabase.functions.invoke('teacher-access-request', {
-        body: { mode: 'submit', fullName, email, turnstileToken },
+        body: { mode: 'submit', fullName, email, password, turnstileToken },
       })
       if (error) throw error
       if (data?.error) return { ok: false, error: data.error }
@@ -607,7 +595,6 @@ export default function useNews() {
     loadingNews,
     sessionExp,
     passwordRecovery,
-    requestPasswordReset,
     updatePassword,
     clearPasswordRecovery,
     storageError,
