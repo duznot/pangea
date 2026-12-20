@@ -9,13 +9,26 @@ Sitio web del grupo de investigación en Geología y Geofísica **PANGEA** (Univ
 - `npm run build` — genera `/dist` listo para publicar
 - `npm run preview` — previsualiza el build de producción
 
-## Acceso docente y seguridad
+## Publicaciones compartidas con Supabase y Vercel
 
-- El acceso docente usa **una sola contraseña** verificada mediante hash **PBKDF2-SHA256** (150 000 iteraciones + *salt*) y comparación en tiempo constante (`src/utils/security.js` + `src/config/auth.js`). **La contraseña no se guarda en texto plano.**
-- Incluye **bloqueo progresivo contra fuerza bruta** (tras 5 intentos fallidos) y expiración automática de sesión en `sessionStorage` (30 minutos).
-- **Para cambiar la contraseña:** inicia sesión en la sección *Noticias → Acceso docente*, abre **"Cambiar contraseña docente (generar hash)"**, genera el nuevo hash y reemplaza los valores en `src/config/auth.js` o en las variables de entorno:
-  - `VITE_PANGEA_AUTH_SALT`
-  - `VITE_PANGEA_AUTH_HASH`
-  - `VITE_PANGEA_AUTH_ITERATIONS`
-- Las noticias permiten **título, categoría, contenido en texto plano seguro (sin HTML inyectable), color aleatorio de la paleta PANGEA e imagen opcional** (validada por firma binaria JPG/PNG/WebP, re-codificada en canvas para eliminar metadatos/scripts y comprimida automáticamente; se bloquean SVG y URLs no `https://`).
-- **Nota importante de seguridad:** como esta es una aplicación 100% frontend (sin backend) que guarda noticias en `localStorage`, las noticias son visibles solo en ese navegador y la autenticación cliente protege el flujo normal pero no reemplaza un servidor real. Para publicación compartida entre dispositivos y seguridad de nivel institucional, se recomienda migrar la autenticación y base de datos a un backend (por ejemplo Supabase Auth o Firebase).
+Sin Supabase configurado, la aplicación queda en **modo local**: las noticias se guardan en el navegador y solo se ven en ese dispositivo. La interfaz muestra un aviso cuando está en ese modo.
+
+### Configuración inicial
+
+1. Crea un proyecto en Supabase y abre **SQL Editor**.
+2. Ejecuta el contenido de [`supabase/schema.sql`](./supabase/schema.sql). Crea la tabla de noticias, el bucket público de imágenes, las políticas RLS y las dos publicaciones iniciales.
+3. En **Authentication → Providers**, habilita Email y desactiva los registros públicos. En **Authentication → Users**, crea la cuenta docente autorizada.
+4. Copia la **Project URL** y la **anon/public key** de **Project Settings → API**. Nunca uses ni publiques la `service_role` key.
+5. En Vercel, abre **Project → Settings → Environment Variables** y agrega para Production y Preview:
+   - `VITE_SUPABASE_URL`
+   - `VITE_SUPABASE_ANON_KEY`
+6. Vuelve a desplegar el proyecto. Para desarrollo local, copia `.env.example` como `.env.local` y completa los mismos dos valores.
+7. En la web desplegada, inicia sesión en **Acceso docente** con el correo y la contraseña de Supabase. Si hay publicaciones antiguas guardadas en este navegador, usa **Importar noticias de este equipo** una vez.
+
+Las noticias se leen públicamente desde Supabase y se actualizan en tiempo real; solo usuarios autenticados pueden crear, editar o eliminar publicaciones y subir imágenes. Mantén los registros de usuario desactivados y crea únicamente las cuentas docentes autorizadas.
+
+Las imágenes subidas se validan, re-codifican y comprimen en el navegador antes de guardarse en Storage. Las URLs externas siguen aceptando solo `https://`.
+
+### Modo local
+
+Si no hay variables de Supabase, el sitio conserva el modo local para desarrollo y muestra un aviso. En este modo el acceso docente anterior usa el hash PBKDF2 configurado en `src/config/auth.js`; no es compartido ni debe usarse como sustituto de la autenticación de Supabase en producción.

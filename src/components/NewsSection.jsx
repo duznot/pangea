@@ -32,11 +32,24 @@ function MediaFrame({
   loading,
   fit = 'contain',
   position = { x: 50, y: 50 },
+  frameRef,
+  interactionHandlers,
 }) {
   const objectPosition = `${position.x}% ${position.y}%`
   return (
-    <div className={`media-frame ${className}`}>
-      <img src={src} alt="" aria-hidden="true" className="media-bg" loading={loading} />
+    <div
+      ref={frameRef}
+      className={`media-frame ${className}`}
+      {...interactionHandlers}
+    >
+      <img
+        src={src}
+        alt=""
+        aria-hidden="true"
+        className="media-bg"
+        loading={loading}
+        style={{ objectPosition }}
+      />
       <img
         src={src}
         alt={alt}
@@ -49,12 +62,12 @@ function MediaFrame({
 }
 
 function ImageCropEditor({ image, onPositionChange }) {
-  const imageRef = useRef(null)
+  const frameRef = useRef(null)
   const dragRef = useRef(null)
   const position = image.position || { x: 50, y: 50 }
 
   const startDrag = (event) => {
-    const source = imageRef.current
+    const source = frameRef.current?.querySelector('.media-fg')
     const viewport = event.currentTarget.getBoundingClientRect()
     if (!source?.naturalWidth || !source?.naturalHeight) return
 
@@ -71,6 +84,7 @@ function ImageCropEditor({ image, onPositionChange }) {
       overflowX: Math.max(0, source.naturalWidth * scale - viewport.width),
       overflowY: Math.max(0, source.naturalHeight * scale - viewport.height),
     }
+    event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
   }
 
@@ -89,54 +103,25 @@ function ImageCropEditor({ image, onPositionChange }) {
   }
 
   return (
-    <details className="crop-settings">
-      <summary>Elegir parte visible</summary>
-      <p className="crop-help">Arrastra la imagen para ajustar el recorte que aparecerá en la tarjeta.</p>
-      <div
-        className="crop-viewport"
-        onPointerDown={startDrag}
-        onPointerMove={moveImage}
-        onPointerUp={() => {
-          dragRef.current = null
+    <div className="crop-editor">
+      <MediaFrame
+        src={image.src}
+        alt={`Previsualización del encuadre de ${image.alt || 'la imagen'}`}
+        className="media-card crop-select-frame"
+        fit="cover"
+        position={position}
+        frameRef={frameRef}
+        interactionHandlers={{
+          onPointerDown: startDrag,
+          onPointerMove: moveImage,
+          onPointerUp: () => {
+            dragRef.current = null
+          },
+          onPointerCancel: () => {
+            dragRef.current = null
+          },
         }}
-        onPointerCancel={() => {
-          dragRef.current = null
-        }}
-      >
-        <img
-          ref={imageRef}
-          src={image.src}
-          alt={`Vista previa del recorte de ${image.alt || 'la imagen'}`}
-          draggable="false"
-          style={{ objectPosition: `${position.x}% ${position.y}%` }}
-        />
-      </div>
-      <div className="crop-controls">
-        <label>
-          Horizontal
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={position.x}
-            onChange={(event) =>
-              onPositionChange({ ...position, x: Number(event.target.value) })
-            }
-          />
-        </label>
-        <label>
-          Vertical
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={position.y}
-            onChange={(event) =>
-              onPositionChange({ ...position, y: Number(event.target.value) })
-            }
-          />
-        </label>
-      </div>
+      />
       <button
         type="button"
         className="btn-ghost btn-sm"
@@ -144,7 +129,7 @@ function ImageCropEditor({ image, onPositionChange }) {
       >
         Centrar encuadre
       </button>
-    </details>
+    </div>
   )
 }
 
@@ -330,10 +315,13 @@ VITE_PANGEA_AUTH_ITERATIONS=${generated.iterations}`}</pre>
 }
 
 export default function NewsSection({ N, showLogin, setShowLogin }) {
+  const [email, setEmail] = useState('')
   const [pw, setPw] = useState('')
   const [showPw, setShowPw] = useState(false)
   const [authError, setAuthError] = useState('')
   const [checking, setChecking] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [importing, setImporting] = useState(false)
   const [now, setNow] = useState(() => Date.now())
 
   const [form, setForm] = useState(EMPTY_FORM)
@@ -388,7 +376,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
     if (isLocked || checking) return
     setChecking(true)
     setAuthError('')
-    const res = await N.login(pw)
+    const res = await N.login(email, pw)
     setChecking(false)
     if (res.ok) {
       setPw('')
@@ -464,10 +452,11 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
     setFormError('')
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     setFormError('')
     setFormNotice('')
+    setSubmitting(true)
     const payload = {
       t: form.t,
       x: form.x,
@@ -475,7 +464,15 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
       images: form.images,
       theme: form.themeMode === 'random' ? pickRandomThemeId(N.news[0]?.theme) : form.themeMode,
     }
-    const res = editingId ? N.update(editingId, payload) : N.add(payload)
+    let res
+    try {
+      res = editingId ? await N.update(editingId, payload) : await N.add(payload)
+    } catch (error) {
+      setFormError(error?.message || 'No se pudo guardar la noticia.')
+      return
+    } finally {
+      setSubmitting(false)
+    }
     if (!res.ok) {
       setFormError(res.error)
       return
@@ -487,6 +484,23 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
     )
     resetForm()
     setFilterCat('Todas')
+  }
+
+  const handleImportLocal = async () => {
+    setFormError('')
+    setFormNotice('')
+    setImporting(true)
+    const result = await N.importLocalNews()
+    setImporting(false)
+    if (!result.ok) {
+      setFormError(result.error)
+      return
+    }
+    setFormNotice(
+      result.count
+        ? `Se importaron ${result.count} publicaciones de este equipo.`
+        : 'No hay publicaciones locales nuevas para importar.'
+    )
   }
 
   const startEdit = (item) => {
@@ -554,6 +568,17 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
           {N.storageError}
         </p>
       )}
+      {!N.cloudEnabled && (
+        <p className="alert-box" role="status">
+          Modo local: las noticias solo se guardan en este navegador. Configura Supabase para
+          compartirlas con los visitantes.
+        </p>
+      )}
+      {N.cloudEnabled && N.loadingNews && (
+        <p className="panel-hint" role="status">
+          Cargando publicaciones compartidas…
+        </p>
+      )}
 
       {!N.admin && showLogin && (
         <form className="auth-panel" onSubmit={handleLogin} autoComplete="off">
@@ -561,21 +586,35 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
             <div>
               <h3>Acceso exclusivo docente</h3>
               <p>
-                Solo la persona con la contraseña verificada puede publicar, editar o eliminar
-                noticias.
+                {N.cloudEnabled
+                  ? 'Inicia sesión con la cuenta docente de Supabase para publicar y administrar noticias.'
+                  : 'Solo la persona con la contraseña verificada puede publicar, editar o eliminar noticias.'}
               </p>
             </div>
-            <span className="sec-badge">PBKDF2-SHA256</span>
+            <span className="sec-badge">{N.cloudEnabled ? 'Supabase Auth' : 'PBKDF2-SHA256'}</span>
           </div>
 
           <div className="auth-row">
+            {N.cloudEnabled && (
+              <input
+                type="email"
+                autoFocus
+                required
+                disabled={checking}
+                placeholder="Correo de la cuenta docente"
+                className="auth-email-input"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                autoComplete="username"
+              />
+            )}
             <div className="pw-input-wrap">
               <input
                 type={showPw ? 'text' : 'password'}
-                autoFocus
+                autoFocus={!N.cloudEnabled}
                 required
-                disabled={isLocked || checking}
-                placeholder="Contraseña docente"
+                disabled={(!N.cloudEnabled && isLocked) || checking}
+                placeholder={N.cloudEnabled ? 'Contraseña de Supabase' : 'Contraseña docente'}
                 value={pw}
                 onChange={(e) => setPw(e.target.value)}
                 autoComplete="current-password"
@@ -589,12 +628,16 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
                 {showPw ? 'Ocultar' : 'Ver'}
               </button>
             </div>
-            <button type="submit" className="btn-primary" disabled={isLocked || checking}>
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={(!N.cloudEnabled && isLocked) || checking}
+            >
               {checking ? 'Verificando...' : 'Entrar'}
             </button>
           </div>
 
-          {isLocked && (
+          {!N.cloudEnabled && isLocked && (
             <p className="alert-box" role="alert">
               Acceso bloqueado temporalmente por seguridad. Intenta nuevamente en{' '}
               <strong>{formatRemainingSeconds(lockedMs)}</strong>.
@@ -618,6 +661,16 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
                 en texto plano.
               </p>
             </div>
+            {N.cloudEnabled && (
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={handleImportLocal}
+                disabled={importing}
+              >
+                {importing ? 'Importando...' : 'Importar noticias de este equipo'}
+              </button>
+            )}
             <span className="sec-badge ok">Sesión protegida</span>
           </div>
 
@@ -697,20 +750,22 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
                   <div className="image-preview-list">
                     {form.images.map((image, index) => (
                       <div className="img-preview-box" key={`${image.src}-${index}`}>
-                        <div
-                          className="crop-viewport crop-thumbnail"
-                          aria-label={`Vista previa del recorte de imagen ${index + 1}`}
-                        >
-                          <img
-                            src={image.src}
-                            alt={image.alt || `Vista previa de imagen ${index + 1}`}
-                            draggable="false"
-                            style={{
-                              objectPosition: `${image.position?.x ?? 50}% ${image.position?.y ?? 50}%`,
-                            }}
-                          />
-                        </div>
                         <div className="img-preview-actions">
+                          <div className="crop-preview-copy">
+                            <strong>Vista previa de la publicación · imagen {index + 1}</strong>
+                            <span>Arrastra la imagen dentro del marco para elegir qué parte se verá.</span>
+                          </div>
+                          <ImageCropEditor
+                            image={image}
+                            onPositionChange={(position) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                images: prev.images.map((entry, entryIndex) =>
+                                  entryIndex === index ? { ...entry, position } : entry
+                                ),
+                              }))
+                            }
+                          />
                           <label>
                             <span>Descripción de la imagen {index + 1}</span>
                             <input
@@ -728,17 +783,6 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
                               }
                             />
                           </label>
-                          <ImageCropEditor
-                            image={image}
-                            onPositionChange={(position) =>
-                              setForm((prev) => ({
-                                ...prev,
-                                images: prev.images.map((entry, entryIndex) =>
-                                  entryIndex === index ? { ...entry, position } : entry
-                                ),
-                              }))
-                            }
-                          />
                           <button
                             type="button"
                             className="btn-danger btn-sm"
@@ -831,8 +875,12 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
             {formNotice && <p className="notice-box">{formNotice}</p>}
 
             <div className="form-actions">
-              <button type="submit" className="btn-primary" disabled={imgBusy}>
-                {editingId ? 'Guardar cambios' : 'Publicar noticia'}
+              <button type="submit" className="btn-primary" disabled={imgBusy || submitting}>
+                {submitting
+                  ? 'Guardando...'
+                  : editingId
+                    ? 'Guardar cambios'
+                    : 'Publicar noticia'}
               </button>
               {editingId && (
                 <button type="button" className="btn-ghost" onClick={resetForm}>
@@ -842,7 +890,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
             </div>
           </form>
 
-          <PasswordHashHelper />
+          {!N.cloudEnabled && <PasswordHashHelper />}
         </div>
       )}
 
