@@ -2,3 +2,6 @@ project_id = "fwpxeassjcqmjzaspllt"
 
 [functions.teacher-access-request]
 verify_jwt = false
+
+[functions.manage-teacher-requests]
+verify_jwt = false

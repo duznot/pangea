@@ -26,7 +26,7 @@ Las noticias se leen desde `public.news` y se actualizan en tiempo real. Crear, 
    supabase functions deploy manage-teacher-requests
    ```
 
-   `manage-teacher-requests` requiere JWT. Solo `teacher-access-request` permite llamadas públicas y valida el token Turnstile en Cloudflare antes de guardar una solicitud.
+   Ambas funciones permiten que el gateway reciba la petición CORS `OPTIONS`. `teacher-access-request` es pública y valida Turnstile; `manage-teacher-requests` valida por sí misma el JWT del usuario y exige el rol `superadmin` antes de administrar solicitudes.
 5. En el panel del widget Turnstile, permite `pangea-peach.vercel.app`, `localhost` y `127.0.0.1`. En Supabase → **Edge Functions → Secrets**, guarda la clave secreta nueva del widget como `TURNSTILE_SECRET` y configura `TURNSTILE_HOSTNAMES=pangea-peach.vercel.app`. La lista de producción no debe incluir `localhost` ni `127.0.0.1`, por lo que las solicitudes de prueba locales no se aceptarán en la Edge Function de producción. Como la clave anterior se compartió en el chat, rótala en Cloudflare y guarda la nueva directamente en Supabase; nunca la copies a Vercel, al navegador ni al repositorio.
 6. En Vercel → **Settings → Environment Variables**, agrega para Production y Preview:
    - `VITE_SUPABASE_URL`
