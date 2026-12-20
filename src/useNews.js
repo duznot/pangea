@@ -206,7 +206,7 @@ export default function useNews() {
       const message =
         error.code === 'PGRST205' ||
         error.message.includes("Could not find the table 'public.news'")
-          ? 'Falta crear la tabla compartida. Ejecuta supabase/schema.sql en el SQL Editor de Supabase.'
+          ? 'Falta crear la tabla compartida. Ejecuta supabase/migrations/20261220160000_create_shared_news.sql en el SQL Editor de Supabase.'
           : `No se pudieron cargar las publicaciones compartidas: ${error.message}`
       setStorageError(message)
       return { ok: false, error: message }

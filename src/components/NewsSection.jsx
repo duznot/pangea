@@ -587,7 +587,7 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
               <h3>Acceso exclusivo docente</h3>
               <p>
                 {N.cloudEnabled
-                  ? 'Inicia sesión con la cuenta docente de Supabase para publicar y administrar noticias.'
+                  ? 'Inicia sesión con la cuenta docente de Supabase para publicar y administrar noticias. Si aún no tienes una, créala en Supabase → Authentication → Users.'
                   : 'Solo la persona con la contraseña verificada puede publicar, editar o eliminar noticias.'}
               </p>
             </div>
