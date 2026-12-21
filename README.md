@@ -11,7 +11,7 @@ Sitio web del grupo de investigación en Geología y Geofísica **PANGEA** (Univ
 
 ## Publicaciones y acceso docente con Supabase
 
-Las noticias se leen desde `public.news` y se actualizan en tiempo real. Crear, editar, borrar y subir imágenes requiere una sesión docente aprobada y se escribe directamente en Supabase; si Supabase no está configurado o la operación falla, la aplicación no guarda una copia local ni muestra un éxito falso.
+Las noticias se leen desde `public.news` y se actualizan en tiempo real. Crear, editar, borrar y subir imágenes requiere una sesión docente aprobada y se escribe directamente en Supabase; si Supabase no está configurado o la operación falla, la aplicación no guarda una copia local ni muestra un éxito fal.
 
 ### Configuración inicial
 
