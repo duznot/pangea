@@ -1213,8 +1213,9 @@ altcha-widget {
 }
 
 .image-preview-list {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  align-items: start;
   gap: 14px;
 }
 
@@ -1242,7 +1243,7 @@ altcha-widget {
   color: var(--muted);
 }
 
-/* Contenedor fijo universal para imágenes (se adapta sin recortar ni deformar el recipiente) */
+/* Marco uniforme que conserva completa la imagen dentro de la tarjeta. */
 .media-frame {
   position: relative;
   width: 100%;
@@ -1250,18 +1251,6 @@ altcha-widget {
   display: grid;
   place-items: center;
   background: var(--n-soft, #f3edf9);
-}
-
-.media-frame .media-bg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  filter: blur(18px) saturate(1.15);
-  transform: scale(1.16);
-  opacity: 0.34;
-  pointer-events: none;
 }
 
 .media-frame .media-fg {
@@ -1276,25 +1265,6 @@ altcha-widget {
   object-fit: contain;
   object-position: center;
   transition: transform 0.35s ease;
-}
-
-.crop-select-frame {
-  touch-action: none;
-  cursor: grab;
-}
-
-.crop-select-frame:active {
-  cursor: grabbing;
-}
-
-.crop-select-frame::after {
-  content: "";
-  position: absolute;
-  inset: 8px;
-  z-index: 2;
-  border: 1px solid rgba(255, 255, 255, 0.78);
-  border-radius: 3px;
-  pointer-events: none;
 }
 
 .media-card {
@@ -1413,15 +1383,7 @@ altcha-widget {
   gap: 10px;
 }
 
-.crop-editor {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  width: 100%;
-}
-
-.crop-preview-copy {
+.image-preview-copy {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1429,7 +1391,7 @@ altcha-widget {
   font-size: 13px;
 }
 
-.crop-preview-copy span {
+.image-preview-copy span {
   color: var(--muted);
   font-size: 12.5px;
 }
