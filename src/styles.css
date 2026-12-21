@@ -1248,8 +1248,9 @@ altcha-widget {
   position: relative;
   width: 100%;
   overflow: hidden;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--n-soft, #f3edf9);
 }
 
@@ -1259,7 +1260,7 @@ altcha-widget {
   width: auto;
   height: auto;
   max-width: 100%;
-  max-height: 100%;
+  max-height: clamp(220px, 42vw, 380px);
   justify-self: center;
   align-self: center;
   object-fit: contain;
@@ -1268,24 +1269,20 @@ altcha-widget {
 }
 
 .media-card {
-  width: min(100%, 444px);
-  aspect-ratio: 16 / 9;
-  max-height: 250px;
+  width: 100%;
+  height: auto;
   margin-inline: auto;
   border-bottom: 1px solid rgba(0, 0, 0, 0.06);
 }
 
-.media-frame.media-card .media-fg {
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
-}
-
 .media-modal {
   width: 100%;
-  height: clamp(240px, 48vh, 460px);
+  min-height: 220px;
   border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.media-modal .media-fg {
+  max-height: min(62vh, 520px);
 }
 
 .image-carousel {
