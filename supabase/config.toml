@@ -1,4 +1,4 @@
-project_id = "fwpxeassjcqmjzaspllt"
+project_id = "lcdbhimndyelowffmiew"
 
 [functions.teacher-access-request]
 verify_jwt = false
