@@ -23,6 +23,15 @@ import './styles.css'
 const LOGO_URL = `${import.meta.env.BASE_URL}logo_pangea.png`
 const ALT = 'PANGEA, Grupo de Investigación en Geología y Geofísica'
 const CURRENT_YEAR = new Date().getFullYear()
+const HASH_ALIASES = {
+  noticia: 'noticias',
+}
+
+function resolveHashTarget(hash) {
+  const raw = decodeURIComponent((hash || '').replace(/^#/, '')).trim()
+  if (!raw || raw.includes('=')) return ''
+  return HASH_ALIASES[raw.toLowerCase()] || raw
+}
 
 function useVisible() {
   const ref = useRef(null)
@@ -116,10 +125,25 @@ export default function App() {
     const onKey = (e) => {
       if (e.key === 'Escape') setOpen(false)
     }
+    const scrollToHash = () => {
+      const targetId = resolveHashTarget(window.location.hash)
+      if (!targetId) return
+      const el = document.getElementById(targetId)
+      if (!el) return
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      if (NAV.some((item) => item.id === targetId)) {
+        setActive(targetId)
+      }
+    }
+
+    const rafId = requestAnimationFrame(scrollToHash)
+    window.addEventListener('hashchange', scrollToHash)
     window.addEventListener('scroll', onScroll, { passive: true })
     window.addEventListener('keydown', onKey)
     return () => {
+      cancelAnimationFrame(rafId)
       obs.disconnect()
+      window.removeEventListener('hashchange', scrollToHash)
       window.removeEventListener('scroll', onScroll)
       window.removeEventListener('keydown', onKey)
     }
