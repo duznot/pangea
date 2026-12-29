@@ -227,6 +227,12 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
   const [captchaNonce, setCaptchaNonce] = useState(0)
   const [turnstileToken, setTurnstileToken] = useState('')
   const [reviewingRequestId, setReviewingRequestId] = useState('')
+  const [managingUserId, setManagingUserId] = useState('')
+  const [creatingUser, setCreatingUser] = useState(false)
+  const [newUserName, setNewUserName] = useState('')
+  const [newUserEmail, setNewUserEmail] = useState('')
+  const [newUserPassword, setNewUserPassword] = useState('')
+  const [newUserRole, setNewUserRole] = useState('teacher')
   const [reviewNotice, setReviewNotice] = useState('')
   const [reviewError, setReviewError] = useState('')
   const [imgBusy, setImgBusy] = useState(false)
@@ -378,6 +384,66 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
         ? 'Solicitud aprobada. El docente ya puede iniciar sesión con la contraseña que eligió.'
         : 'Solicitud rechazada.'
     )
+  }
+
+  const handleCreateUser = async (e) => {
+    e.preventDefault()
+    if (creatingUser) return
+    setReviewError('')
+    setReviewNotice('')
+    if (newUserPassword.length < 12 || newUserPassword.length > 128) {
+      setReviewError('La contraseña debe tener entre 12 y 128 caracteres.')
+      return
+    }
+    setCreatingUser(true)
+    const result = await N.createManagedUser({
+      fullName: newUserName,
+      email: newUserEmail,
+      password: newUserPassword,
+      role: newUserRole,
+    })
+    setCreatingUser(false)
+    if (!result.ok) {
+      setReviewError(`No se pudo crear el usuario: ${result.error}`)
+      return
+    }
+    setNewUserName('')
+    setNewUserEmail('')
+    setNewUserPassword('')
+    setNewUserRole('teacher')
+    setReviewNotice('Usuario creado y habilitado correctamente.')
+  }
+
+  const handleRoleChange = async (userId, nextRole) => {
+    if (managingUserId) return
+    setManagingUserId(userId)
+    setReviewError('')
+    setReviewNotice('')
+    const result = await N.updateManagedUserRole(userId, nextRole)
+    setManagingUserId('')
+    if (!result.ok) {
+      setReviewError(`No se pudo actualizar el rol: ${result.error}`)
+      return
+    }
+    setReviewNotice(
+      nextRole === 'superadmin'
+        ? 'Usuario promovido a superusuario.'
+        : 'Usuario actualizado a docente.'
+    )
+  }
+
+  const handleDeleteUser = async (userId, label) => {
+    if (managingUserId) return
+    setManagingUserId(userId)
+    setReviewError('')
+    setReviewNotice('')
+    const result = await N.deleteManagedUser(userId)
+    setManagingUserId('')
+    if (!result.ok) {
+      setReviewError(`No se pudo eliminar a ${label}: ${result.error}`)
+      return
+    }
+    setReviewNotice(`Usuario ${label} eliminado.`)
   }
 
   const handleFiles = async (fileList) => {
@@ -823,24 +889,132 @@ export default function NewsSection({ N, showLogin, setShowLogin }) {
             </div>
           )}
           <div className="access-users">
-            <h4>Usuarios aprobados</h4>
+            <h4>Agregar nuevo usuario</h4>
+            <form className="composer-form" onSubmit={handleCreateUser}>
+              <div className="form-grid">
+                <label className="field">
+                  <span>Nombre completo</span>
+                  <input
+                    type="text"
+                    value={newUserName}
+                    onChange={(e) => setNewUserName(e.target.value)}
+                    placeholder="Nombre del docente o administrador"
+                    minLength={2}
+                    maxLength={120}
+                    required
+                  />
+                </label>
+                <label className="field">
+                  <span>Correo electrónico</span>
+                  <input
+                    type="email"
+                    value={newUserEmail}
+                    onChange={(e) => setNewUserEmail(e.target.value)}
+                    placeholder="usuario@unipamplona.edu.co"
+                    maxLength={254}
+                    required
+                  />
+                </label>
+              </div>
+              <div className="form-grid">
+                <label className="field">
+                  <span>Contraseña inicial (mín. 12 caracteres)</span>
+                  <input
+                    type="password"
+                    value={newUserPassword}
+                    onChange={(e) => setNewUserPassword(e.target.value)}
+                    placeholder="Mínimo 12 caracteres"
+                    minLength={12}
+                    maxLength={128}
+                    required
+                  />
+                </label>
+                <label className="field">
+                  <span>Rol</span>
+                  <select
+                    value={newUserRole}
+                    onChange={(e) => setNewUserRole(e.target.value)}
+                  >
+                    <option value="teacher">Docente</option>
+                    <option value="superadmin">Superusuario</option>
+                  </select>
+                </label>
+              </div>
+              <div className="form-actions">
+                <button
+                  type="submit"
+                  className="btn-primary btn-sm"
+                  disabled={creatingUser}
+                >
+                  {creatingUser ? 'Creando usuario...' : 'Agregar usuario'}
+                </button>
+              </div>
+            </form>
+          </div>
+          <div className="access-users">
+            <h4>Usuarios registrados</h4>
             {N.accessRequestsLoading ? (
               <p className="panel-hint">Cargando usuarios...</p>
             ) : N.accessUsers.length === 0 ? (
-              <p className="panel-hint">Todavía no hay cuentas docentes aprobadas.</p>
+              <p className="panel-hint">Todavía no hay usuarios registrados.</p>
             ) : (
               <div className="access-request-list">
-                {N.accessUsers.map((user) => (
-                  <article className="access-request-item" key={user.user_id}>
-                    <div>
-                      <strong>{user.full_name}</strong>
-                      <p>{user.email}</p>
-                    </div>
-                    <span className="sec-badge">
-                      {user.role === 'superadmin' ? 'Superusuario' : 'Docente'}
-                    </span>
-                  </article>
-                ))}
+                {N.accessUsers.map((user) => {
+                  const isSelf = user.user_id === N.currentUserId
+                  const busy = managingUserId === user.user_id
+                  const roleLabel =
+                    user.role === 'superadmin'
+                      ? 'Superusuario'
+                      : user.role === 'pending'
+                        ? 'Pendiente'
+                        : 'Docente'
+                  return (
+                    <article className="access-request-item" key={user.user_id}>
+                      <div>
+                        <strong>{user.full_name}</strong>
+                        <p>{user.email}</p>
+                      </div>
+                      <div className="form-actions">
+                        <span className="sec-badge">{roleLabel}</span>
+                        {!isSelf && user.role === 'pending' && (
+                          <button
+                            type="button"
+                            className="btn-primary btn-sm"
+                            onClick={() => handleRoleChange(user.user_id, 'teacher')}
+                            disabled={Boolean(managingUserId)}
+                          >
+                            {busy ? 'Procesando...' : 'Aprobar docente'}
+                          </button>
+                        )}
+                        {!isSelf && user.role !== 'pending' && (
+                          <button
+                            type="button"
+                            className="btn-ghost btn-sm"
+                            onClick={() =>
+                              handleRoleChange(
+                                user.user_id,
+                                user.role === 'superadmin' ? 'teacher' : 'superadmin'
+                              )
+                            }
+                            disabled={Boolean(managingUserId)}
+                          >
+                            {user.role === 'superadmin' ? 'Pasar a docente' : 'Hacer superusuario'}
+                          </button>
+                        )}
+                        {!isSelf && (
+                          <button
+                            type="button"
+                            className="btn-danger btn-sm"
+                            onClick={() => handleDeleteUser(user.user_id, user.email)}
+                            disabled={Boolean(managingUserId)}
+                          >
+                            Eliminar
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  )
+                })}
               </div>
             )}
           </div>

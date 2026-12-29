@@ -127,6 +127,7 @@ export default function useNews() {
   const [passwordRecovery, setPasswordRecovery] = useState(false)
   const [accessRequests, setAccessRequests] = useState([])
   const [accessUsers, setAccessUsers] = useState([])
+  const [currentUserId, setCurrentUserId] = useState('')
   const [accessRequestsLoading, setAccessRequestsLoading] = useState(false)
   const profileRequestId = useRef(0)
   const [sessionExp, setSessionExp] = useState(0)
@@ -373,6 +374,7 @@ export default function useNews() {
       if (data?.error) throw new Error(data.error)
       setAccessRequests(data.requests || [])
       setAccessUsers(data.users || [])
+      setCurrentUserId(data.currentUserId || '')
       return { ok: true }
     } catch (error) {
       const message = await getFunctionErrorMessage(error)
@@ -383,13 +385,13 @@ export default function useNews() {
     }
   }, [superadmin])
 
-  const reviewAccessRequest = useCallback(async (id, action) => {
+  const manageAccessAction = useCallback(async (body) => {
     if (!supabase || !superadmin) {
-      return { ok: false, error: 'Solo el superusuario puede revisar solicitudes.' }
+      return { ok: false, error: 'Solo el superusuario puede administrar usuarios.' }
     }
     try {
       const { data, error } = await supabase.functions.invoke('manage-teacher-requests', {
-        body: { action, id },
+        body,
       })
       if (error) throw error
       if (data?.error) throw new Error(data.error)
@@ -400,6 +402,27 @@ export default function useNews() {
       return { ok: false, error: await getFunctionErrorMessage(error) }
     }
   }, [loadAccessRequests, superadmin])
+
+  const reviewAccessRequest = useCallback(
+    (id, action) => manageAccessAction({ action, id }),
+    [manageAccessAction]
+  )
+
+  const createManagedUser = useCallback(
+    ({ fullName, email, password, role }) =>
+      manageAccessAction({ action: 'create_user', fullName, email, password, role }),
+    [manageAccessAction]
+  )
+
+  const updateManagedUserRole = useCallback(
+    (userId, role) => manageAccessAction({ action: 'update_role', userId, role }),
+    [manageAccessAction]
+  )
+
+  const deleteManagedUser = useCallback(
+    (userId) => manageAccessAction({ action: 'delete_user', userId }),
+    [manageAccessAction]
+  )
 
   const add = useCallback(async ({ t, x, cat, images, img, imgAlt, theme }) => {
     if (!supabaseConfigured) {
@@ -601,10 +624,14 @@ export default function useNews() {
     accountError,
     accessRequests,
     accessUsers,
+    currentUserId,
     accessRequestsLoading,
     loadAccessRequests,
     requestTeacherAccess,
     reviewAccessRequest,
+    createManagedUser,
+    updateManagedUserRole,
+    deleteManagedUser,
     login,
     logout,
     add,

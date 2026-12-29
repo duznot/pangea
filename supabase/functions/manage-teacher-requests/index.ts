@@ -5,6 +5,10 @@ function isUuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
 }
 
+function isEmail(value: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) && value.length <= 254
+}
+
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
@@ -57,10 +61,131 @@ Deno.serve(async (request) => {
       const { data: users, error: userListError } = await admin
         .from('user_profiles')
         .select('user_id, full_name, email, role, created_at')
-        .in('role', ['teacher', 'superadmin'])
+        .in('role', ['pending', 'teacher', 'superadmin'])
         .order('full_name', { ascending: true })
       if (userListError) throw userListError
-      return jsonResponse({ requests, users })
+      return jsonResponse({ requests, users, currentUserId: authData.user.id })
+    }
+
+    const now = new Date().toISOString()
+
+    if (body.action === 'create_user') {
+      const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : ''
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+      const password = typeof body.password === 'string' ? body.password : ''
+      const role = body.role === 'superadmin' ? 'superadmin' : 'teacher'
+
+      if (fullName.length < 2 || fullName.length > 120 || !isEmail(email)) {
+        return jsonResponse({ error: 'Escribe un nombre y un correo válidos.' }, 400)
+      }
+      if (password.length < 12 || password.length > 128) {
+        return jsonResponse({ error: 'La contraseña debe tener entre 12 y 128 caracteres.' }, 400)
+      }
+
+      const { data: existingProfile, error: existingError } = await admin
+        .from('user_profiles')
+        .select('user_id')
+        .eq('email', email)
+        .maybeSingle()
+      if (existingError) throw existingError
+      if (existingProfile) {
+        return jsonResponse({ error: 'Ya existe una cuenta asociada a ese correo.' }, 409)
+      }
+
+      const { data: createdAccount, error: createError } = await admin.auth.admin.createUser({
+        email,
+        password,
+        email_confirm: true,
+        user_metadata: { full_name: fullName },
+      })
+      if (createError) {
+        if (createError.code === 'user_already_exists' || createError.code === 'email_exists') {
+          return jsonResponse({ error: 'Ya existe una cuenta asociada a ese correo.' }, 409)
+        }
+        throw createError
+      }
+      if (!createdAccount.user) {
+        return jsonResponse({ error: 'Supabase no devolvió la cuenta creada.' }, 502)
+      }
+
+      const { error: upsertError } = await admin.from('user_profiles').upsert(
+        {
+          user_id: createdAccount.user.id,
+          email,
+          full_name: fullName,
+          role,
+          approved_at: now,
+          approved_by: authData.user.id,
+        },
+        { onConflict: 'user_id' }
+      )
+      if (upsertError) {
+        await admin.auth.admin.deleteUser(createdAccount.user.id)
+        throw upsertError
+      }
+
+      await admin
+        .from('teacher_access_requests')
+        .update({ status: 'approved', handled_at: now, handled_by: authData.user.id })
+        .eq('email', email)
+        .eq('status', 'pending')
+
+      return jsonResponse({ ok: true })
+    }
+
+    if (body.action === 'update_role') {
+      const userId = typeof body.userId === 'string' ? body.userId : ''
+      const role = typeof body.role === 'string' ? body.role : ''
+      if (!isUuid(userId) || !['teacher', 'superadmin'].includes(role)) {
+        return jsonResponse({ error: 'El usuario o rol indicado no es válido.' }, 400)
+      }
+      if (userId === authData.user.id) {
+        return jsonResponse({ error: 'No puedes cambiar tu propio rol desde este panel.' }, 400)
+      }
+
+      const { data: updatedUser, error: roleError } = await admin
+        .from('user_profiles')
+        .update({
+          role,
+          approved_at: now,
+          approved_by: authData.user.id,
+        })
+        .eq('user_id', userId)
+        .select('user_id')
+        .maybeSingle()
+      if (roleError) throw roleError
+      if (!updatedUser) {
+        return jsonResponse({ error: 'No se encontró el usuario.' }, 404)
+      }
+
+      await admin
+        .from('teacher_access_requests')
+        .update({ status: 'approved', handled_at: now, handled_by: authData.user.id })
+        .eq('user_id', userId)
+        .eq('status', 'pending')
+
+      return jsonResponse({ ok: true })
+    }
+
+    if (body.action === 'delete_user') {
+      const userId = typeof body.userId === 'string' ? body.userId : ''
+      if (!isUuid(userId)) {
+        return jsonResponse({ error: 'El usuario indicado no es válido.' }, 400)
+      }
+      if (userId === authData.user.id) {
+        return jsonResponse({ error: 'No puedes eliminar tu propia cuenta.' }, 400)
+      }
+
+      await admin
+        .from('teacher_access_requests')
+        .update({ status: 'rejected', handled_at: now, handled_by: authData.user.id })
+        .eq('user_id', userId)
+        .eq('status', 'pending')
+
+      const { error: deleteError } = await admin.auth.admin.deleteUser(userId)
+      if (deleteError) throw deleteError
+
+      return jsonResponse({ ok: true })
     }
 
     const action = typeof body.action === 'string' ? body.action : ''
@@ -79,7 +204,6 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: 'La solicitud ya fue atendida o no existe.' }, 404)
     }
 
-    const now = new Date().toISOString()
     if (action === 'reject') {
       const { data: rejectedRequest, error } = await admin
         .from('teacher_access_requests')
